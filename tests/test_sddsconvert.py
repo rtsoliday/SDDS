@@ -94,6 +94,34 @@ def test_sddsconvert_options(tmp_path, option, extension):
     assert "contents: contents" in info
 
 
+@pytest.mark.skipif(not SDDSCONVERT.exists(), reason="tools not built")
+def test_editnames_symbol_edit(tmp_path):
+  source = tmp_path / "source.sdds"
+  output = tmp_path / "output.sdds"
+  source.write_text('SDDS1\n&parameter name=pA, symbol="PA", type=double &end\n'
+                    '&parameter name=pB, type=double &end\n'
+                    '&array name=arr, type=double &end\n'
+                    '&column name=xCol, symbol="x", type=double &end\n'
+                    '&column name=yCol, type=double &end\n'
+                    '&data mode=ascii &end\n1\n2\n1\n5\n1\n1 2\n')
+  subprocess.run([str(SDDSCONVERT), str(source), str(output), "-ascii",
+                  "-editnames=column,*Col,%/Col/New/,ei/1/",
+                  "-editnames=column,xNew,ei/2/",
+                  "-editnames=column,xNew2,ei/Z/,ei/3/",
+                  "-editnames=parameter,p*,%/p/q/,i/S:/",
+                  "-editnames=array,arr,i/my/"], check=True)
+  header = output.read_text().split("&data", 1)[0]
+  assert "name=xNew2Z, symbol=x13," in header       # existing symbol edited; name-only edit leaves it alone
+  assert "name=yNew, symbol=yCol1," in header      # no symbol: edit starts from the name
+  assert "name=qA, symbol=S:PA," in header
+  assert "name=qB, symbol=S:pB," in header
+  assert "name=myarr, type=double" in header        # no symbol edit string: symbol unchanged
+  result = subprocess.run([str(SDDSCONVERT), str(source), str(output), "-editnames=column,*,a,b,c"],
+                          capture_output=True, text=True)
+  assert result.returncode != 0
+  assert "invalid -editnames syntax" in result.stderr
+
+
 def invalid_later_page(field_type):
   mapping = ', enum_values="0:OFF,10:ON,-1:FAULT"' if field_type == "enum" else ""
   invalid = "123" if field_type == "enum" else "invalid"
