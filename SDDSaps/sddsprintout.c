@@ -10,7 +10,7 @@
  * ```
  * sddsprintout [<SDDSinput>] [<outputfile>]
  *              [-pipe=[input][,output]] 
- *              [-columns[=<name-list>[,format={<string>|@<columnName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number>]][,factor=<value>][,nounits]] 
+ *              [-columns[=<name-list>[,format={<string>|@<columnName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number>]][,factor=<value>][,nounits][,rawCells][,headerGroup=<string>]] 
  *              [-parameters[=<name-list>[,format={<string>|@<parameterName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number]][,factor=<value>]] 
  *              [-array[=<name-list>[,format=<string>]] 
  *              [-fromPage=<number>] 
@@ -24,7 +24,7 @@
  *              [-noLabels] 
  *              [-postPageLines=<number>]
  *              [-spreadsheet[=delimiter=<string>][,quotemark=<string>][,nolabels][,csv][,schfile=<filename>]]
- *              [-latexFormat[=longtable][,booktable][,sideways][,label={<string>|@<parameterName>}][,caption={<string>|@<parameterName>}][,group=<columnName>][,translate=<filename>][,justify=<codeList>][,complete][,comment=<string>]]
+ *              [-latexFormat[=longtable][,booktable][,sideways][,label={<string>|@<parameterName>}][,caption={<string>|@<parameterName>}][,rawCaption][,group=<columnName>][,translate=<filename>][,justify=<codeList>][,complete][,comment=<string>]]
  *              [-htmlFormat[=caption=<string>][,translate=<filename>]]
  *              [-markdown]
  *              [-noWarnings]
@@ -66,6 +66,11 @@
  *
  * @subsection spec_req Specific Requirements
  * - When using `-latexFormat` with `label` or `caption`, ensure they are either literal strings or refer to parameter names using `@<parameterName>`.
+ * - The caption normally has characters special to TeX escaped outside `$...$`.  The `rawCaption` qualifier prints it
+ *   verbatim, so that it may contain LaTeX commands such as `\ref` or `\texttt`.
+ * - The `rawCells` qualifier of `-columns` does the same for the cells of the named columns in a LaTeX table.
+ * - The `headerGroup` qualifier of `-columns` adds a row of spanning headings to a LaTeX table: consecutive columns
+ *   with the same group share one `\multicolumn` heading, printed verbatim.
  * - The `-spreadsheet=csv` option is shorthand for a combination of delimited output options, including `-nolabels`, `quotemark`, and `delimiter`.
  *
  * @copyright
@@ -141,7 +146,7 @@ static int enumCodes = 0;
 char *USAGE =
     "sddsprintout [<SDDSinput>] [<outputfile>]\n"
     "             [-pipe=[input][,output]] \n"
-    "             [-columns[=<name-list>[,format={<string>|@<columnName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number>]][,factor=<value>][,nounits]] \n"
+    "             [-columns[=<name-list>[,format={<string>|@<columnName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number>]][,factor=<value>][,nounits][,rawCells][,headerGroup=<string>]] \n"
     "             [-parameters[=<name-list>[,format={<string>|@<parameterName>}][,label=<string>][,editLabel=<command>][,useDefaultFormat][,endsline][,blankLines=<number]][,factor=<value>]] \n"
     "             [-array[=<name-list>[,format=<string>]] \n"
     "             [-fromPage=<number>] \n"
@@ -155,14 +160,23 @@ char *USAGE =
     "             [-noLabels] \n"
     "             [-postPageLines=<number>]\n"
     "             [-spreadsheet[=delimiter=<string>][,quotemark=<string>][,nolabels][,csv][,schfile=<filename>]]\n"
-    "             [-latexFormat[=longtable][,booktable][,sideways][,label={<string>|@<parameterName>}][,caption={<string>|@<parameterName>}][,group=<columnName>][,translate=<filename>][,justify=<codeList>][,complete][,comment=<string>]]\n"
+    "             [-latexFormat[=longtable][,booktable][,sideways][,label={<string>|@<parameterName>}][,caption={<string>|@<parameterName>}][,rawCaption][,group=<columnName>][,translate=<filename>][,justify=<codeList>][,complete][,comment=<string>]]\n"
     "             [-htmlFormat[=caption=<string>][,translate=<filename>]]\n"
     "             [-markdown]\n"
     "             [-noWarnings]\n"
     "             [-enumCodes]\n"
     // Additional explanations
     "-spreadsheet=csv is the simple way of -spreadsheet=nolabels,quote=\",delimiter=\\, -notitle \n"
-    "Translation file for LaTeX mode has columns OldName and NewName, and can be used to translate symbols and units.\n\n"
+    "Translation file for LaTeX mode has columns OldName and NewName, and can be used to translate symbols and units.\n"
+    "With translate, a LaTeX column header containing $ is printed verbatim; without it, a header containing\n"
+    "any of _ ^ { } \\ is set in math mode, and other characters special to TeX are escaped.\n"
+    "The LaTeX caption normally has characters special to TeX escaped outside $...$, which suits captions made\n"
+    "from names but prevents LaTeX commands such as \\ref or \\texttt.  rawCaption prints the caption verbatim;\n"
+    "combined with caption=@<parameterName> it takes the caption from a string parameter of the input.\n"
+    "Cells of a LaTeX table are likewise escaped (and floating-point values written with \\times 10^n); the\n"
+    "rawCells qualifier of -columns prints the cells of the named columns verbatim, so they may contain LaTeX.\n"
+    "The headerGroup qualifier of -columns gives a LaTeX table a row of spanning headings above the column\n"
+    "names: consecutive columns with the same headerGroup share one heading, printed verbatim.\n\n"
     
     // Program information
     "Program by Michael Borland. (\"" __DATE__ " " __TIME__ ", SVN revision: " SVN_VERSION ")\n";
@@ -184,6 +198,7 @@ char *USAGE =
 #define LATEX_COMMENT 0x0400UL
 #define LATEX_LABEL_PARAM 0x0800UL
 #define LATEX_CAPTION_PARAM 0x1000UL
+#define LATEX_RAW_CAPTION 0x2000UL
 
 #define HTML_FORMAT 0x0001U
 #define HTML_CAPTION 0x0002U
@@ -204,11 +219,13 @@ typedef struct
 #define EDITLABEL_GIVEN 0x0008U
 #define FACTOR_GIVEN 0x0010U
 #define NO_UNITS 0x0020U
+#define RAW_CELLS 0x0040U
+#define HEADER_GROUP_GIVEN 0x0080U
 
 typedef struct
 {
-  char *name, *format, **header, *label, *editLabel;
-  long fieldWidth, index, headers, type, endsLine, blankLines, useDefaultFormat, noUnits;
+  char *name, *format, **header, *label, *editLabel, *headerGroup;
+  long fieldWidth, index, headers, type, endsLine, blankLines, useDefaultFormat, noUnits, rawCells;
   double factor;
   void *data;
 } PRINT_COLUMN;
@@ -229,6 +246,7 @@ typedef struct
 } PRINT_ARRAY;
 
 char *makeTexSafeString(char *source);
+void printLatexHeaderGroups(FILE *fpOut, PRINT_COLUMN *printColumn, long printColumns, unsigned long latexFormat);
 char *makeTexExponentialString(char *text);
 void copyAndPad(char *target, char *source, long sourceWidth, long targetWidth);
 long makeColumnHeaders(char ***header, long *fieldWidth, char *name, char *editLabel, char *units, double factor,
@@ -293,7 +311,7 @@ int main(int argc, char **argv) {
   SDDS_DATASET SDDS_dataset;
   long i, i_arg, pageNumber, width;
   SCANNED_ARG *s_arg;
-  char *input, *output, **name, *format, *title, *label, *editLabel, *schFile;
+  char *input, *output, **name, *format, *title, *label, *editLabel, *schFile, *headerGroup = NULL;
   PRINT_COLUMN *printColumn;
   PRINT_PARAMETER *printParameter;
   PRINT_ARRAY *printArray;
@@ -367,6 +385,8 @@ int main(int argc, char **argv) {
                           "editlabel", SDDS_STRING, &editLabel, 1, EDITLABEL_GIVEN,
                           "label", SDDS_STRING, &label, 1, LABEL_GIVEN,
                           "nounits", -1, NULL, 0, NO_UNITS,
+                          "rawcells", -1, NULL, 0, RAW_CELLS,
+                          "headergroup", SDDS_STRING, &headerGroup, 1, HEADER_GROUP_GIVEN,
                           "factor", SDDS_DOUBLE, &factor, 1, FACTOR_GIVEN, NULL))
           SDDS_Bomb("invalid -columns syntax");
         for (i = 0; i < names; i++) {
@@ -387,6 +407,9 @@ int main(int argc, char **argv) {
           if (flags & EDITLABEL_GIVEN)
             printColumn[i + printColumns].editLabel = editLabel;
           printColumn[i + printColumns].noUnits = flags & NO_UNITS ? 1 : 0;
+          printColumn[i + printColumns].rawCells = flags & RAW_CELLS ? 1 : 0;
+          printColumn[i + printColumns].headerGroup =
+            (flags & HEADER_GROUP_GIVEN && !SDDS_StringIsBlank(headerGroup)) ? headerGroup : NULL;
           printColumn[i + printColumns].factor = factor;
           printColumn[i + printColumns].blankLines = blankLines;
         }
@@ -561,6 +584,7 @@ int main(int argc, char **argv) {
                           "sideways", -1, NULL, 0, LATEX_SIDEWAYS,
                           "label", SDDS_STRING, &latexLabel, 1, LATEX_LABEL,
                           "caption", SDDS_STRING, &latexCaption, 1, LATEX_CAPTION,
+                          "rawcaption", -1, NULL, 0, LATEX_RAW_CAPTION,
                           "comment", SDDS_STRING, &latexComment, 1, LATEX_COMMENT,
                           "group", SDDS_STRING, &latexGroup, 1, LATEX_GROUP,
                           "translate", SDDS_STRING, &latexTranslationFile, 1, LATEX_TRANSLATE,
@@ -814,6 +838,8 @@ long processPrintColumns(PRINT_COLUMN **printRequestPtr, long printRequests, SDD
             printColumn[printColumns].endsLine = 0;
           printColumn[printColumns].type = SDDS_GetColumnType(inTable, index);
           printColumn[printColumns].blankLines = printRequest[irequest].blankLines;
+          printColumn[printColumns].rawCells = printRequest[irequest].rawCells;
+          printColumn[printColumns].headerGroup = printRequest[irequest].headerGroup;
           if (SDDS_GetColumnInformation(inTable, "format_string", &format, SDDS_GET_BY_INDEX, index) != SDDS_STRING)
             SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
 
@@ -1397,12 +1423,12 @@ void printColumnHeaders(FILE *fpOut, PRINT_COLUMN *printColumn, long printColumn
       }
       fprintf(fpOut, "}\n");
       if (latexTitle && strlen(latexTitle)) {
-        fprintf(fpOut, "\\caption{%s}\\\\\n", latexTitle ? makeTexSafeString(latexTitle) : "No caption");
+        fprintf(fpOut, "\\caption{%s}\\\\\n", latexFormat & LATEX_RAW_CAPTION ? latexTitle : makeTexSafeString(latexTitle));
       }
     } else {
       fprintf(fpOut, "\\begin{%s}[htb]", latexFormat & LATEX_SIDEWAYS ? "sidewaystable" : "table");
       if (latexTitle && strlen(latexTitle)) {
-        fprintf(fpOut, "\\caption{%s}\n", latexTitle ? makeTexSafeString(latexTitle) : "No caption");
+        fprintf(fpOut, "\\caption{%s}\n", latexFormat & LATEX_RAW_CAPTION ? latexTitle : makeTexSafeString(latexTitle));
       } else
         fprintf(fpOut, "\n");
       fprintf(fpOut, "\\begin{center}\n");
@@ -1420,6 +1446,7 @@ void printColumnHeaders(FILE *fpOut, PRINT_COLUMN *printColumn, long printColumn
       fprintf(fpOut, "\\toprule\n");
     else
       fprintf(fpOut, "\\hline\n");
+    printLatexHeaderGroups(fpOut, printColumn, printColumns, latexFormat);
   }
   if (htmlFormat) {
     fprintf(fpOut, "<table style=\"width:100%%\">\n");
@@ -1599,7 +1626,9 @@ void doPrintColumns(SDDS_DATASET *inTable, PRINT_COLUMN *printColumn, long print
         continue;
       }
       if (latexFormat) {
-        if (SDDS_FLOATING_TYPE(printColumn[column].type))
+        if (printColumn[column].rawCells)
+          fputs(printBuffer, fpOut);
+        else if (SDDS_FLOATING_TYPE(printColumn[column].type))
           fputs(makeTexExponentialString(printBuffer), fpOut);
         else
           fputs(makeTexSafeString(printBuffer), fpOut);
@@ -1713,6 +1742,44 @@ void CreateSCHFile(char *output, char *input, unsigned long flags, char *delimit
     printColumn[i].useDefaultFormat = 1;
     fprintf(fp, "Field%ld=%s,%s,00,00,00\n\n", i + 1, printColumn[i].name, SDDS_NUMERIC_TYPE(printColumn[i].type) ? "Float" : "Char");
   }
+}
+
+/* LaTeX only: a row of column-group headings above the column names.  Consecutive columns with the
+   same headerGroup (from the -columns qualifier) share one \multicolumn heading, printed verbatim and
+   underlined with \cmidrule (booktable) or \cline; columns without a group get empty cells.  Nothing
+   is printed if no column has a group. */
+static long sameHeaderGroup(const char *g, const char *h) {
+  return g ? (h && strcmp(g, h) == 0) : !h;
+}
+
+void printLatexHeaderGroups(FILE *fpOut, PRINT_COLUMN *printColumn, long printColumns, unsigned long latexFormat) {
+  long first, span, i;
+  const char *g;
+
+  for (i = 0; i < printColumns; i++)
+    if (printColumn[i].headerGroup)
+      break;
+  if (i == printColumns)
+    return;
+  for (first = 0; first < printColumns; first += span) {
+    g = printColumn[first].headerGroup;
+    for (span = 1; first + span < printColumns && sameHeaderGroup(g, printColumn[first + span].headerGroup); span++)
+      ;
+    if (g)
+      fprintf(fpOut, "\\multicolumn{%ld}{c}{%s}", span, g);
+    else
+      for (i = 1; i < span; i++)
+        fputs(" & ", fpOut);
+    fputs(first + span < printColumns ? " & " : " \\\\\n", fpOut);
+  }
+  for (first = 0; first < printColumns; first += span) {
+    g = printColumn[first].headerGroup;
+    for (span = 1; first + span < printColumns && sameHeaderGroup(g, printColumn[first + span].headerGroup); span++)
+      ;
+    if (g)
+      fprintf(fpOut, latexFormat & LATEX_BOOKTABLE ? "\\cmidrule(lr){%ld-%ld}" : "\\cline{%ld-%ld}", first + 1, first + span);
+  }
+  fputs("\n", fpOut);
 }
 
 char *makeTexSafeString(char *source) {
