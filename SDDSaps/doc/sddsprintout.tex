@@ -8,8 +8,13 @@ sddsprintout APS0.twi -column=ElementName -column='beta?' -parameters='nu?'
     \begin{verbatim}
 sddsprintout [-pipe[=input]] [SDDSinput] [outputFile]
   -columns=nameList[,format=string][,label=string][,editLabel=command][,useDefaultFormat][,endsLine][,blankLines=number]
+      [,factor=value][,noUnits][,rawCells][,headerGroup=string]
   -parameters=nameList[,format=string][,label=string][,editLabel=command][,useDefaultFormat][,endsLine][,blankLines=number]
   -spreadsheet[=delimiter=string][,quoteMark=string][,noLabels][,schFile=filename]
+  -latexFormat[=longtable][,booktable][,sideways]
+      [,label={string|@parameterName}][,caption={string|@parameterName}]
+      [,rawCaption][,group=columnName]
+      [,translate=filename][,justify=codeList][,complete][,comment=string]
   -fromPage=number -toPage=number
   -formatDefaults=SDDStype=formatString[,SDDStype=formatString...]
   -width=integer -pageAdvance -paginate[=lines=number][,noTitle][,noLabels]
@@ -23,9 +28,46 @@ sddsprintout [-pipe[=input]] [SDDSinput] [outputFile]
         The \verb|format| qualifier may be used to specify a \verb|printf|-style format string for the named columns; in this case, all of the columns must have the same data type. The format string should contain a width field, to ensure proper alignment of text, e.g., \verb|%30s| rather than \verb|%s|. The \verb|useDefaultFormat| qualifier directs that \verb|sddsprintout| use its own default format for the data type in question, as opposed to any format that might be specified in the SDDS header.
         The \verb|label| qualifier can be used to specify the column label in the printout (by default, the column name is used); the label may be edited using the \verb|editLabel| qualifier and a standard editing sequence.
         If the \verb|endsLine| qualifier is given, a line break is issued after the last column of the list is printed. The \verb|blankLines| qualifier may be used to specify that one or more blank lines be emitted following such a line break.
-        Any number of \verb|-columns| options may be given.
+        Any number of \verb|-columns| options may be given.  The \verb|rawCells| qualifier applies to
+        \verb|-latexFormat| output: it prints the cells of the named columns verbatim, so that a string column may hold
+        LaTeX such as \verb|\texttt{frequency\_Kd}$=5$|.  Without it, characters special to TeX are escaped outside
+        \verb|$...$| and floating-point values are written with \verb|$\times 10^{n}$|.  The \verb|headerGroup|
+        qualifier, also for \verb|-latexFormat| output, adds a row of spanning headings above the column names:
+        consecutive columns with the same \verb|headerGroup| share one \verb|\multicolumn| heading, printed verbatim
+        and underlined with \verb|\cmidrule| (with \verb|booktable|) or \verb|\cline|.  For example,
+\begin{verbatim}
+-columns='(dE,xLoc)',headerGroup='Full band'
+-columns='(dE10,xLoc10)',headerGroup='To 10 Hz'
+\end{verbatim}
+        puts ``Full band'' over the first two columns and ``To 10 Hz'' over the next two.
       \item \verb|-parameters...| --- Identical to \verb|-columns|, except that printout of parameters is specified.
       \item \verb|-spreadsheet[=delimiter=string][,quoteMark=string][,noLabels][,schFile=filename]| --- Specifies spreadsheet compatible output, using the given delimiter between columns. In this mode, simplified header is printed and no line width limits are imposed. The default delimiter is a tab. The default quotation mark is \verb|"|. If the \verb|schFile| qualifier is given, a header file for comma-separated-values data is generated. In this case, the delimiter should be a comma.
+      \item \verb|-latexFormat[=qualifiers]| --- Writes the columns as a LaTeX table instead of plain text.  The
+        qualifiers are:
+        \begin{itemize}
+          \item \verb|longtable|, \verb|sideways| --- Use the \verb|longtable| or \verb|sidewaystable| environment
+            instead of \verb|table|.  Only one may be given.
+          \item \verb|booktable| --- Use the rules of the \verb|booktabs| package.
+          \item \verb|label={string|\verb+|+\verb|@parameterName}| --- The \verb|\label| for the table, given literally or
+            taken from a string parameter of the input.
+          \item \verb|caption={string|\verb+|+\verb|@parameterName}| --- The caption, given literally or taken from a
+            string parameter.  By default the characters \verb|_ ^ { } % #| are escaped outside \verb|$...$|, which
+            suits captions made from names but prevents LaTeX commands such as \verb|\ref| or \verb|\texttt|.
+          \item \verb|rawCaption| --- Print the caption verbatim, so that it may contain LaTeX commands.  Combined with
+            \verb|caption=@parameterName|, this lets a script build the caption in a parameter, e.g., with
+            \progref{sddsprocess}; there, commas in the text must be escaped as \verb|\,| and a backslash that begins
+            a command should be doubled.
+          \item \verb|group=columnName| --- Insert a bold heading row each time the value of the named column changes.
+          \item \verb|translate=filename| --- An SDDS file with string columns \verb|OldName| and \verb|NewName| that
+            replaces column names and units in the headers.  With this qualifier a header containing \verb|$| is
+            printed verbatim, so headers may contain LaTeX; without it, a header containing any of
+            \verb|_ ^ { } \| is set entirely in math mode.
+          \item \verb|justify=codeList| --- The column specification of the \verb|tabular| environment, e.g.,
+            \verb|lccc|; by default every column is centered.
+          \item \verb|complete| --- Write a complete document, with \verb|\documentclass| and the needed packages.
+          \item \verb|comment=string| --- A LaTeX comment written at the top of the output.
+        \end{itemize}
+        Only one of \verb|-latexFormat|, \verb|-spreadsheet|, \verb|-htmlFormat| and \verb|-markdown| may be given.
       \item \verb|-fromPage=number| --- Specifies the first data page of the file that will appear in the printout. By default, the printout starts with data page 1.
       \item \verb|-toPage=number| --- Specifies the last page of the file that will appear in the printout. By default, the printout ends with the last data page in the file.
       \item \verb|-formatDefaults=SDDStype=formatString[,SDDStype=formatString...]| --- Specifies default \verb|printf| format strings for named SDDS data types. The \emph{SDDStype} qualifier may be one of \verb|float|, \verb|double|, \verb|long|, \verb|short|, \verb|string|, or \emph{character}.
