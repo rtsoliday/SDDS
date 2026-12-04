@@ -28,7 +28,7 @@
  *             [-delete={column|parameter|array},<matching-string>[,...]]
  *             [-retain={column|parameter|array},<matching-string>[,...]]
  *             [-rename={column|parameter|array},<oldname>=<newname>[,...]]
- *             [-editnames={column|parameter|array},<wildcard-string>,<edit-string>]
+ *             [-editnames={column|parameter|array},<wildcard-string>,<edit-string>[,<symbol-edit-string>]]
  *             [-convertUnits={column|parameter|array},<name>,<new-units>[,<old-units>[,<factor>]]]
  *             [-acceptAllNames]
  *             [-rowlimit=<number>]
@@ -52,7 +52,7 @@
  * | `-delete`                         | Delete specified elements.                              |
  * | `-retain`                         | Retain only specified elements.                         |
  * | `-rename`                         | Rename specified elements.                              |
- * | `-editnames`                      | Edit names of elements using patterns.                  |
+ * | `-editnames`                      | Edit names (and optionally symbols) of elements using patterns. |
  * | `-convertUnits`                   | Convert units of specified elements.                    |
  * | `-acceptAllNames`                 | Relax naming restrictions in the SDDS library.          |
  * | `-rowlimit`                       | Limit the number of rows in the output.                 |
@@ -62,7 +62,9 @@
  * @subsection Incompatibilities
  *   - `-binary` and `-ascii` are mutually exclusive.
  *   - `-delete` and `-retain` have overlapping purposes and require careful specification.
- *   - `-editnames` requires valid wildcard patterns and edit strings.
+ *   - `-editnames` requires valid wildcard patterns and edit strings. If the optional
+ *     symbol edit string is given, it is applied to the symbol of each matching element;
+ *     if the element has no symbol, editing starts from the element's name.
  *   - When using `-convertUnits`, valid old units and a factor are necessary for precise conversion.
  *
  * @copyright
@@ -150,7 +152,7 @@ char *USAGE = "sddsconvert [<source-file>] [<target-file>]\n\
 [-delete={column|parameter|array},<matching-string>[,...]]\n\
 [-retain={column|parameter|array},<matching-string>[,...]]\n\
 [-rename={column|parameter|array},<oldname>=<newname>[,...]]\n\
-[-editnames={column|parameter|array},<wildcard-string>,<edit-string>]\n\
+[-editnames={column|parameter|array},<wildcard-string>,<edit-string>[,<symbol-edit-string>]]\n\
 [-convertUnits={column|parameter|array},<name>,<new-units>,[<old-units>[,<factor>]]\n\
 [-acceptAllNames] [-rowlimit=<number>]\n\
 [-majorOrder=row|column]\n\
@@ -158,13 +160,15 @@ char *USAGE = "sddsconvert [<source-file>] [<target-file>]\n\
 sddsconvert converts SDDS files between ASCII and binary, and allows wildcard-based filtering.\n\
 Any element matched by a deletion string is deleted unless matched by a retention string.\n\
 The -acceptAllNames option may force the SDDS library to accept unusual names.\n\
+If <symbol-edit-string> is given to -editnames, it is used to edit the symbol of matching\n\
+elements; if an element has no symbol, editing starts from its name (before the name edit).\n\
 Program by Michael Borland. (" __DATE__ " " __TIME__ ", SVN revision: " SVN_VERSION ")\n";
 
 typedef char *STRING_PAIR[2];
 
 typedef struct
 {
-  char *match_string, *edit_string;
+  char *match_string, *edit_string, *symbol_edit_string;
 } EDIT_NAME_REQUEST;
 
 typedef struct {
@@ -177,7 +181,11 @@ typedef struct {
 static char **process_name_options(char **orig_name, long **orig_flag, long orig_names,
                                    char **delete, long deletes, char **retain, long retains,
                                    STRING_PAIR *rename, long renames,
-                                   EDIT_NAME_REQUEST *edit_request, long edit_requests);
+                                   EDIT_NAME_REQUEST *edit_request, long edit_requests,
+                                   char **orig_symbol, char ***new_symbol);
+static char **get_element_symbols(SDDS_DATASET *SDDS_orig, long mode, char **name, long names,
+                                  EDIT_NAME_REQUEST *edit_request, long edit_requests);
+static void free_string_array(char **string, long strings);
 
 static int set_units_conversion(SDDS_DATASET *SDDS_orig, CONVERT_UNITS *convert_units_array,
                                 long convert_units_arrays, CONVERT_UNITS *convert_units_column,
@@ -223,6 +231,7 @@ int main(int argc, char **argv) {
   EDIT_NAME_REQUEST *edit_column_request;
   STRING_PAIR *rename_column;
   char **orig_column_name, **new_column_name;
+  char **orig_column_symbol = NULL, **new_column_symbol = NULL;
   long *orig_column_flag = NULL;
   int32_t orig_column_names;
 
@@ -231,6 +240,7 @@ int main(int argc, char **argv) {
   EDIT_NAME_REQUEST *edit_parameter_request;
   STRING_PAIR *rename_parameter;
   char **orig_parameter_name, **new_parameter_name;
+  char **orig_parameter_symbol = NULL, **new_parameter_symbol = NULL;
   long *orig_parameter_flag = NULL;
   int32_t orig_parameter_names;
 
@@ -239,6 +249,7 @@ int main(int argc, char **argv) {
   EDIT_NAME_REQUEST *edit_array_request;
   STRING_PAIR *rename_array;
   char **orig_array_name, **new_array_name;
+  char **orig_array_symbol = NULL, **new_array_symbol = NULL;
   long *orig_array_flag = NULL;
   int32_t orig_array_names;
 
@@ -595,7 +606,7 @@ int main(int argc, char **argv) {
         }
         break;
       case SET_EDIT_NAMES:
-        if (s_arg[i_arg].n_items < 4) {
+        if (s_arg[i_arg].n_items < 4 || s_arg[i_arg].n_items > 5) {
           fprintf(stderr, "Error (%s): invalid -editnames syntax\n", argv[0]);
           return 1;
         }
@@ -605,6 +616,7 @@ int main(int argc, char **argv) {
                                          sizeof(*edit_column_request) * (edit_column_requests + 1));
           edit_column_request[edit_column_requests].match_string = s_arg[i_arg].list[2];
           edit_column_request[edit_column_requests].edit_string = s_arg[i_arg].list[3];
+          edit_column_request[edit_column_requests].symbol_edit_string = s_arg[i_arg].n_items == 5 ? s_arg[i_arg].list[4] : NULL;
           edit_column_requests++;
           break;
         case PARAMETER_MODE:
@@ -612,6 +624,7 @@ int main(int argc, char **argv) {
                                             sizeof(*edit_parameter_request) * (edit_parameter_requests + 1));
           edit_parameter_request[edit_parameter_requests].match_string = s_arg[i_arg].list[2];
           edit_parameter_request[edit_parameter_requests].edit_string = s_arg[i_arg].list[3];
+          edit_parameter_request[edit_parameter_requests].symbol_edit_string = s_arg[i_arg].n_items == 5 ? s_arg[i_arg].list[4] : NULL;
           edit_parameter_requests++;
           break;
         case ARRAY_MODE:
@@ -619,6 +632,7 @@ int main(int argc, char **argv) {
                                         sizeof(*edit_array_request) * (edit_array_requests + 1));
           edit_array_request[edit_array_requests].match_string = s_arg[i_arg].list[2];
           edit_array_request[edit_array_requests].edit_string = s_arg[i_arg].list[3];
+          edit_array_request[edit_array_requests].symbol_edit_string = s_arg[i_arg].n_items == 5 ? s_arg[i_arg].list[4] : NULL;
           edit_array_requests++;
           break;
         default:
@@ -732,12 +746,15 @@ int main(int argc, char **argv) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return 1;
   }
+  orig_column_symbol = get_element_symbols(&SDDS_orig, COLUMN_MODE, orig_column_name, orig_column_names,
+                                           edit_column_request, edit_column_requests);
   if (orig_column_names &&
       !(new_column_name = process_name_options(orig_column_name, &orig_column_flag, orig_column_names,
                                                delete_column, delete_columns,
                                                retain_column, retain_columns,
                                                rename_column, rename_columns,
-                                               edit_column_request, edit_column_requests)))
+                                               edit_column_request, edit_column_requests,
+                                               orig_column_symbol, &new_column_symbol)))
     return 1;
 
   if (!(orig_parameter_name = SDDS_GetParameterNames(&SDDS_orig, &orig_parameter_names))) {
@@ -748,24 +765,30 @@ int main(int argc, char **argv) {
 #ifdef DEBUG
   fprintf(stderr, "processing name options\n");
 #endif
+  orig_parameter_symbol = get_element_symbols(&SDDS_orig, PARAMETER_MODE, orig_parameter_name, orig_parameter_names,
+                                              edit_parameter_request, edit_parameter_requests);
   if (orig_parameter_names &&
       !(new_parameter_name = process_name_options(orig_parameter_name, &orig_parameter_flag, orig_parameter_names,
                                                   delete_parameter, delete_parameters,
                                                   retain_parameter, retain_parameters,
                                                   rename_parameter, rename_parameters,
-                                                  edit_parameter_request, edit_parameter_requests)))
+                                                  edit_parameter_request, edit_parameter_requests,
+                                                  orig_parameter_symbol, &new_parameter_symbol)))
     return 1;
 
   if (!(orig_array_name = SDDS_GetArrayNames(&SDDS_orig, &orig_array_names))) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return 1;
   }
+  orig_array_symbol = get_element_symbols(&SDDS_orig, ARRAY_MODE, orig_array_name, orig_array_names,
+                                          edit_array_request, edit_array_requests);
   if (orig_array_names &&
       !(new_array_name = process_name_options(orig_array_name, &orig_array_flag, orig_array_names,
                                               delete_array, delete_arrays,
                                               retain_array, retain_arrays,
                                               rename_array, rename_arrays,
-                                              edit_array_request, edit_array_requests)))
+                                              edit_array_request, edit_array_requests,
+                                              orig_array_symbol, &new_array_symbol)))
     return 1;
 
 #ifdef DEBUG
@@ -792,6 +815,13 @@ int main(int argc, char **argv) {
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return 1;
       }
+      if (new_parameter_symbol && new_parameter_symbol[i] &&
+          !SDDS_ChangeParameterInformation(&SDDS_dataset, "symbol", new_parameter_symbol[i],
+                                           SDDS_PASS_BY_VALUE | SDDS_SET_BY_NAME, new_parameter_name[i])) {
+        fprintf(stderr, "unable to set symbol for parameter %s\n", new_parameter_name[i]);
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        return 1;
+      }
     }
   }
   for (i = 0; i < orig_array_names; i++) {
@@ -800,6 +830,13 @@ int main(int argc, char **argv) {
                                         orig_array_name[i], new_array_name[i])) {
         fprintf(stderr, "unable to transfer array %s to %s\n",
                 orig_array_name[i], new_array_name[i]);
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        return 1;
+      }
+      if (new_array_symbol && new_array_symbol[i] &&
+          !SDDS_ChangeArrayInformation(&SDDS_dataset, "symbol", new_array_symbol[i],
+                                       SDDS_PASS_BY_VALUE | SDDS_SET_BY_NAME, new_array_name[i])) {
+        fprintf(stderr, "unable to set symbol for array %s\n", new_array_name[i]);
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return 1;
       }
@@ -813,6 +850,13 @@ int main(int argc, char **argv) {
                                          orig_column_name[i], new_column_name[i])) {
         fprintf(stderr, "unable to transfer column %s to %s\n",
                 orig_column_name[i], new_column_name[i]);
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        return 1;
+      }
+      if (new_column_symbol && new_column_symbol[i] &&
+          !SDDS_ChangeColumnInformation(&SDDS_dataset, "symbol", new_column_symbol[i],
+                                        SDDS_PASS_BY_VALUE | SDDS_SET_BY_NAME, new_column_name[i])) {
+        fprintf(stderr, "unable to set symbol for column %s\n", new_column_name[i]);
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return 1;
       }
@@ -1011,16 +1055,34 @@ int main(int argc, char **argv) {
   if (orig_array_flag)
     free(orig_array_flag);
 
+  free_string_array(orig_column_symbol, orig_column_names);
+  free_string_array(new_column_symbol, orig_column_names);
+  free_string_array(orig_parameter_symbol, orig_parameter_names);
+  free_string_array(new_parameter_symbol, orig_parameter_names);
+  free_string_array(orig_array_symbol, orig_array_names);
+  free_string_array(new_array_symbol, orig_array_names);
+
   return 0;
 }
 
 static char **process_name_options(char **orig_name, long **orig_flag, long orig_names,
                                    char **delete, long deletes, char **retain, long retains,
                                    STRING_PAIR *rename, long renames,
-                                   EDIT_NAME_REQUEST *edit_request, long edit_requests) {
+                                   EDIT_NAME_REQUEST *edit_request, long edit_requests,
+                                   char **orig_symbol, char ***new_symbol) {
   long i, j;
   char **new_name;
   char *ptr;
+
+  *new_symbol = NULL;
+  for (i = 0; i < edit_requests; i++) {
+    if (edit_request[i].symbol_edit_string) {
+      *new_symbol = tmalloc(sizeof(**new_symbol) * orig_names);
+      for (j = 0; j < orig_names; j++)
+        (*new_symbol)[j] = NULL;
+      break;
+    }
+  }
 
   *orig_flag = tmalloc(sizeof(**orig_flag) * orig_names);
   for (i = 0; i < orig_names; i++)
@@ -1079,6 +1141,22 @@ static char **process_name_options(char **orig_name, long **orig_flag, long orig
       free(edit_request[i].match_string);
       edit_request[i].match_string = ptr;
       if (wild_match(new_name[j], edit_request[i].match_string)) {
+        if (edit_request[i].symbol_edit_string) {
+          /* Edit the current symbol; if there is none, start from the name as it stands before this edit */
+          char *symbol = (*new_symbol)[j];
+          if (!symbol && orig_symbol && orig_symbol[j] && strlen(orig_symbol[j]))
+            symbol = orig_symbol[j];
+          if (!symbol)
+            symbol = new_name[j];
+          if (strlen(symbol) >= sizeof(edit_buffer))
+            SDDS_Bomb("symbol too long for -editnames (maximum input length is 255 bytes)");
+          strcpy(edit_buffer, symbol);
+          if (!edit_string_bounded(edit_buffer, sizeof(edit_buffer), edit_request[i].symbol_edit_string))
+            SDDS_Bomb("error editing symbol (invalid edit or result exceeds 255 bytes)");
+          if ((*new_symbol)[j])
+            free((*new_symbol)[j]);
+          SDDS_CopyString(&(*new_symbol)[j], edit_buffer);
+        }
         if (strlen(new_name[j]) >= sizeof(edit_buffer))
           SDDS_Bomb("name too long for -editnames (maximum input length is 255 bytes); use -rename instead");
         strcpy(edit_buffer, new_name[j]);
@@ -1091,4 +1169,65 @@ static char **process_name_options(char **orig_name, long **orig_flag, long orig
   }
 
   return new_name;
+}
+
+/**
+ * @brief Retrieves the symbols of the named elements if any edit request will edit symbols.
+ *
+ * @param SDDS_orig Input dataset.
+ * @param mode COLUMN_MODE, PARAMETER_MODE, or ARRAY_MODE.
+ * @param name Element names.
+ * @param names Number of element names.
+ * @param edit_request Edit requests for this element type.
+ * @param edit_requests Number of edit requests.
+ * @return Array of symbols (entries may be NULL), or NULL if no symbol edits were requested.
+ */
+static char **get_element_symbols(SDDS_DATASET *SDDS_orig, long mode, char **name, long names,
+                                  EDIT_NAME_REQUEST *edit_request, long edit_requests) {
+  long i;
+  char **symbol;
+  int32_t type;
+
+  for (i = 0; i < edit_requests; i++)
+    if (edit_request[i].symbol_edit_string)
+      break;
+  if (i == edit_requests || names <= 0)
+    return NULL;
+
+  symbol = tmalloc(sizeof(*symbol) * names);
+  for (i = 0; i < names; i++) {
+    symbol[i] = NULL;
+    switch (mode) {
+    case COLUMN_MODE:
+      type = SDDS_GetColumnInformation(SDDS_orig, "symbol", &symbol[i], SDDS_GET_BY_NAME, name[i]);
+      break;
+    case PARAMETER_MODE:
+      type = SDDS_GetParameterInformation(SDDS_orig, "symbol", &symbol[i], SDDS_GET_BY_NAME, name[i]);
+      break;
+    default:
+      type = SDDS_GetArrayInformation(SDDS_orig, "symbol", &symbol[i], SDDS_GET_BY_NAME, name[i]);
+      break;
+    }
+    if (type != SDDS_STRING) {
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Bomb("unable to get symbol for -editnames");
+    }
+  }
+  return symbol;
+}
+
+/**
+ * @brief Frees an array of strings, any of which may be NULL.
+ *
+ * @param string Array of strings (may be NULL).
+ * @param strings Number of entries.
+ */
+static void free_string_array(char **string, long strings) {
+  long i;
+  if (!string)
+    return;
+  for (i = 0; i < strings; i++)
+    if (string[i])
+      free(string[i]);
+  free(string);
 }
