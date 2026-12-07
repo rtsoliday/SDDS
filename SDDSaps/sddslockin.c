@@ -176,8 +176,10 @@ int main(int argc, char **argv) {
         indepName = scanned[iArg].list[1];
         depenNames = scanned[iArg].n_items - 2;
         depenName = tmalloc(sizeof(*depenName) * depenNames);
+        /* Column expansion frees these strings; keep the scanned arguments separate. */
         for (j = 0; j < depenNames; j++)
-          depenName[j] = scanned[iArg].list[j + 2];
+          if (!SDDS_CopyString(&depenName[j], scanned[iArg].list[j + 2]))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
         break;
       case CLO_ATVALUES:
         if (scanned[iArg].n_items < 2)
@@ -287,8 +289,12 @@ int main(int argc, char **argv) {
     if (!has_wildcards(depenName[j]) &&
         SDDS_CheckColumn(&SDDSin, depenName[j], NULL, SDDS_ANY_NUMERIC_TYPE, stderr) != SDDS_CHECK_OKAY)
       SDDS_Bomb("dependent columns named in -column must exist and be numeric");
-  if ((depenNames = expandColumnPairNames(&SDDSin, &depenName, NULL, depenNames, &indepName, 1, FIND_NUMERIC_TYPE, 0)) <= 0)
-    SDDS_Bomb("no numeric dependent columns match the -column list");
+  {
+    char **depenPatterns = depenName;
+    if ((depenNames = expandColumnPairNames(&SDDSin, &depenName, NULL, depenNames, &indepName, 1, FIND_NUMERIC_TYPE, 0)) <= 0)
+      SDDS_Bomb("no numeric dependent columns match the -column list");
+    free(depenPatterns);
+  }
 
   indepUnits = frequencyUnits = NULL;
   if (!SDDS_GetColumnInformation(&SDDSin, "units", &indepUnits, SDDS_GET_BY_NAME, indepName))
@@ -407,6 +413,8 @@ int main(int argc, char **argv) {
   free(phase);
   free(y);
   free(mean);
+  SDDS_FreeStringArray(depenName, depenNames);
+  free(depenName);
   if (frequencyUnits)
     free(frequencyUnits);
   if (indepUnits)
@@ -435,13 +443,30 @@ static void lockin(double *x, double **y, long columns, int64_t rows, double fre
   if (!sSum || !cSum)
     SDDS_Bomb("memory allocation failure");
   omega = PIx2 * frequency;
-#pragma omp parallel for private(j) reduction(+ : sSum[:columns], cSum[:columns]) if (threads > 1) num_threads(threads)
-  for (i = 0; i < rows; i++) {
-    double s = sin(omega * x[i]), c = cos(omega * x[i]);
-    for (j = 0; j < columns; j++) {
-      sSum[j] += y[j][i] * s;
-      cSum[j] += y[j][i] * c;
+  /* Use explicit thread-local sums for compatibility with MSVC's OpenMP 2.0 support. */
+#pragma omp parallel private(i, j) if (threads > 1) num_threads(threads)
+  {
+    double *sLocal = calloc(columns, sizeof(*sLocal));
+    double *cLocal = calloc(columns, sizeof(*cLocal));
+    if (!sLocal || !cLocal)
+      SDDS_Bomb("memory allocation failure");
+#pragma omp for
+    for (i = 0; i < rows; i++) {
+      double s = sin(omega * x[i]), c = cos(omega * x[i]);
+      for (j = 0; j < columns; j++) {
+        sLocal[j] += y[j][i] * s;
+        cLocal[j] += y[j][i] * c;
+      }
     }
+#pragma omp critical(sddslockin_sums)
+    {
+      for (j = 0; j < columns; j++) {
+        sSum[j] += sLocal[j];
+        cSum[j] += cLocal[j];
+      }
+    }
+    free(sLocal);
+    free(cLocal);
   }
   for (j = 0; j < columns; j++) {
     sSum[j] /= rows;
