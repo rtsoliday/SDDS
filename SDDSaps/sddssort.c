@@ -322,6 +322,16 @@ int main(int argc, char **argv) {
 
   /* Validate modes before opening output, even if no rows or key ties are read. */
   for (i_arg = 0; i_arg < sort_requests; i_arg++) {
+    if (SDDS_GetColumnIndex(&SDDS_input, sort_request[i_arg].name) < 0) {
+      /* Name the missing column, as the sort itself did in 5.12. */
+      char *message = malloc(strlen(sort_request[i_arg].name) + 60);
+      if (!message)
+        SDDS_Bomb("memory allocation failure");
+      sprintf(message, "column name \"%s\" is not recognized(SDDS_GetColumnIndex)", sort_request[i_arg].name);
+      SDDS_SetError(message);
+      free(message);
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    }
     if (!(sort_request[i_arg].type = SDDS_GetNamedColumnType(&SDDS_input, sort_request[i_arg].name)))
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
     if (sort_request[i_arg].type == SDDS_ENUM &&

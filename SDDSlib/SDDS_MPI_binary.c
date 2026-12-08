@@ -1011,7 +1011,7 @@ int32_t SDDS_MPI_WriteNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset) {
 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_MPI_WriteNonNativeBinaryPage"))
     return (0);
-  if (!SDDS_MPI_CheckEnumLayout(SDDS_dataset) || !SDDS_MPI_ValidateEnumPage(SDDS_dataset))
+  if (!SDDS_MPI_CheckEnumPage(SDDS_dataset))
     return 0;
 
   fBuffer = &SDDS_dataset->fBuffer;
@@ -1183,7 +1183,7 @@ int32_t SDDS_MPI_WriteContinuousBinaryPage(SDDS_DATASET *SDDS_dataset) {
 
   MPI_dataset = SDDS_dataset->MPI_dataset;
 
-  if (!SDDS_MPI_CheckEnumLayout(SDDS_dataset) || !SDDS_MPI_ValidateEnumPage(SDDS_dataset))
+  if (!SDDS_MPI_CheckEnumPage(SDDS_dataset))
     return 0;
 
   fBuffer = &SDDS_dataset->fBuffer;
@@ -1706,10 +1706,8 @@ int32_t SDDS_MPI_ReadBinaryArrays(SDDS_DATASET *SDDS_dataset, SDDS_FILEBUFFER *f
   }
   for (i = 0; i < layout->n_arrays; i++) {
     array = SDDS_dataset->array + i;
-    if (array->definition && !SDDS_FreeArrayDefinition(array->definition)) {
-      SDDS_SetError("Unable to get array--array definition corrupted (SDDS_MPI_ReadBinaryArrays)");
-      return (0);
-    }
+    /* SDDS_SetArray() may have pointed this array at the layout's own definition. */
+    SDDS_ReleaseArrayDefinition(array, layout->array_definition + i);
     if (!SDDS_CopyArrayDefinition(&array->definition, layout->array_definition + i)) {
       SDDS_SetError("Unable to read array--definition copy failed (SDDS_MPI_ReadBinaryArrays)");
       return (0);
@@ -1842,10 +1840,8 @@ int32_t SDDS_MPI_ReadNonNativeBinaryArrays(SDDS_DATASET *SDDS_dataset, SDDS_FILE
   }
   for (i = 0; i < layout->n_arrays; i++) {
     array = SDDS_dataset->array + i;
-    if (array->definition && !SDDS_FreeArrayDefinition(array->definition)) {
-      SDDS_SetError("Unable to get array--array definition corrupted (SDDS_MPI_ReadNonNativeBinaryArrays)");
-      return (0);
-    }
+    /* SDDS_SetArray() may have pointed this array at the layout's own definition. */
+    SDDS_ReleaseArrayDefinition(array, layout->array_definition + i);
     if (!SDDS_CopyArrayDefinition(&array->definition, layout->array_definition + i)) {
       SDDS_SetError("Unable to read array--definition copy failed (SDDS_MPI_ReadNonNativeBinaryArrays)");
       return (0);

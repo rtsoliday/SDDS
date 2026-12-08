@@ -31,20 +31,20 @@
 \setlength{\textheight}{9 in}
 \begin{document}
 
-\title{Application Programmer's Guide for SDDS Version 5}
+\title{Application Programmer's Guide for SDDS Version 6}
 \author{Michael Borland and Robert Soliday\\Advanced Photon Source\\ \date{\today}}
 \maketitle
 
-SDDS is a file protocol for Self Describing Data Sets. This document describes Version 5 of the SDDS protocol and the C and C++ libraries that support it. It is intended for those who wish to develop programs that use SDDS files.
+SDDS is a file protocol for Self Describing Data Sets. This document describes Version 6 of the SDDS protocol and the C and C++ libraries that support it. It is intended for those who wish to develop programs that use SDDS files.
 
 \section{Definition of SDDS Protocol}
 
 \subsection{Structure of the SDDS Header}
 \label{sect:header}
 
-The first line of a data set must be of the form ``SDDS{\em n}'', where {\em n} is the integer SDDS version number. This document describes versions 1 through 5.
+The first line of a data set must be of the form ``SDDS{\em n}'', where {\em n} is the integer SDDS version number. This document describes versions 1 through 6.
 
-The SDDS header consists of a series of namelist-like constructs, called namelist commands.  These constructs differ from FORTRAN namelists in that the SDDS routines scan each construct, determine which it is, and use the data appropriately. There are six namelist commands recognized under versions 1 through 5.  Each is listed below along with the data type and default values.
+The SDDS header consists of a series of namelist-like constructs, called namelist commands.  These constructs differ from FORTRAN namelists in that the SDDS routines scan each construct, determine which it is, and use the data appropriately. There are six namelist commands recognized under versions 1 through 6.  Each is listed below along with the data type and default values.
 
 For each command, an example of usage is given.  Several styles of entering the namelist commands are exhibited.  I suggest that the user choose a style that makes it easy to pick out the beginning of each command.  Note that while each namelist command may occupy one or more lines, no two commands may occupy portions of the same line.
 
@@ -95,14 +95,15 @@ Example:
     STRING format_string = NULL
     STRING type = NULL
     long field_length = 0
+    STRING enum_values = NULL
 &end
 \end{verbatim}
 
-This optional command defines a column that will appear in the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\tt type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, or {\tt string}, indicating the corresponding C data types.  The {\tt string} type refers to a NULL-terminated character string.
+This optional command defines a column that will appear in the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\tt type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt long64}, {\tt ulong64}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, {\tt string}, or {\tt enum}, indicating the corresponding C data types.  The {\tt string} type refers to a NULL-terminated character string.  The {\tt enum} type (SDDS6 only) stores a signed 32-bit code for each value; its {\tt enum\_values} field is required and gives the labels of the codes, as described in Section~\ref{sect:enum}.  The {\tt enum\_values} field is allowed only with {\tt type=enum}.
 
 The optional {\tt symbol} field allows specification of a symbol to represent the column; it may contain escape sequences, for example, to produce Greek or mathematical characters.  The optional {\tt units} field allows specification of the units of the column.  The optional {\tt description} field provides for an informal description of the column, that may be used as a plot label, for example.  The optional {\tt format\_string} field allows specification of the {\tt printf} format string to be used to print the data (e.g., for ASCII in SDDS or other formats).
 
-For ASCII data, the optional {\tt field\_length} field specifies the number of characters occupied by the data for the column.  If zero, the data is assumed to be bounded by whitespace characters.  If negative, the absolute value is taken as the field length, but leading and trailing whitespace characters will be deleted from {\tt string} data.  This feature permits reading fixed-field-length FORTRAN output without modification of the data to include separators.
+For ASCII data, the optional {\tt field\_length} field specifies the number of characters occupied by the data for the column.  If zero, the data is assumed to be bounded by whitespace characters.  If negative, the absolute value is taken as the field length, but leading and trailing whitespace characters will be deleted from {\tt string} data.  This feature permits reading fixed-field-length FORTRAN output without modification of the data to include separators.  It applies to input only: the SDDS libraries always write ASCII data bounded by whitespace, so they do not write the {\tt field\_length} field of a column or array, even one read from a file that has it.
 
 The order in which successive {\tt column} commands appear is the order in which the columns are assumed to come in each row of the tabular data.
 
@@ -136,10 +137,11 @@ Example (using {\tt sddsplot} conventions for Greek and subscript operations):
     STRING format_string = NULL
     STRING type = NULL
     STRING fixed_value = NULL
+    STRING enum_values = NULL
 &end
 \end{verbatim}
 
-This optional command defines a parameter that will appear along with the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\em type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, or {\tt string}, indicating the correponding C data types.  The {\tt string} type refers to a NULL-terminated character string.
+This optional command defines a parameter that will appear along with the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\em type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt long64}, {\tt ulong64}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, {\tt string}, or {\tt enum}, indicating the correponding C data types.  The {\tt string} type refers to a NULL-terminated character string.  An {\tt enum} parameter (SDDS6 only) requires the {\tt enum\_values} field, as for columns; a {\tt fixed\_value} for it is a decimal code, not a label.
 
 The optional {\tt symbol} field allows specification of a symbol to represent the parameter; it may contain escape sequences, for example, to produce Greek or mathematical characters.  The optional {\tt units} field allows specification of the units of the parameter.  The optional {\tt description} field provides for an informal description of the parameter.  The optional {\tt format} field allows specification of the {\tt printf} format string to be used to print the data (e.g., for ASCII in SDDS or other formats).
 
@@ -173,10 +175,11 @@ Example:
     STRING group_name = NULL
     long field_length = 0
     long dimensions = 1
+    STRING enum_values = NULL
 &end
 \end{verbatim}
 
-This optional command defines an array that will appear along with the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\tt type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, or {\tt string}, indicating the corresponding C data types.  The {\tt string} type refers to a NULL-terminated character string.
+This optional command defines an array that will appear along with the tabular data section of each data page.  The {\tt name} field must be supplied, as must the {\tt type} field.  The type must be one of {\tt short}, {\tt ushort}, {\tt long}, {\tt ulong}, {\tt long64}, {\tt ulong64}, {\tt float}, {\tt double}, {\tt longdouble}, {\tt character}, {\tt string}, or {\tt enum}, indicating the corresponding C data types.  The {\tt string} type refers to a NULL-terminated character string.  An {\tt enum} array (SDDS6 only) requires the {\tt enum\_values} field, as for columns.
 
 The optional {\tt symbol} field allows specification of a symbol to represent the array; it may contain escape sequences, for example, to produce Greek or mathematical characters.  The optional {\tt units} field allows specification of the units of the array.  The optional {\tt description} field provides for an informal description of the array.  The optional {\tt format\_string} field allows specification of the {\tt printf} format string to be used to print the data (e.g., for ASCII in SDDS or other formats).  The optional {\tt group\_name} field allows specification of a string giving the name of the array group to which the array belongs; such strings may be defined by the user to indicate that different arrays are related (e.g., have the same dimensions, or parallel elements). The optional {\tt dimensions} field gives the number of dimensions in the array.
 
@@ -252,7 +255,36 @@ SDDS4 adds support for the long double data type: longdouble
 
 SDDS5 adds support for 64-bit integer data types: long64 and ulong64
 
-The SDDS library will automatically use the lowest version number required when writing SDDS files.
+SDDS6 adds the enumerated (categorical) data type, {\tt enum}, and the {\tt enum\_values} field of the {\tt column}, {\tt parameter}, and {\tt array} commands that gives each enum element its labels (see Section~\ref{sect:enum}).  SDDS1 through SDDS5 headers cannot declare {\tt enum} or {\tt enum\_values}.
+
+The SDDS library will automatically use the lowest version number required when writing SDDS files.  A file is therefore written as SDDS6 only when it contains an enum element; files without enums are still written with the same version, from SDDS1 through SDDS5, as before.  Programs built with SDDS releases before 6.0 (5.12 and earlier) reject SDDS6 files.  To pass data with enums to such programs, first convert the enums to {\tt long} codes or {\tt string} labels with {\tt sddscast}.
+
+\subsubsection{Enumerated Data}
+\label{sect:enum}
+
+An {\tt enum} parameter, column, or array stores a signed 32-bit integer code for each value, and its {\tt enum\_values} field gives the label of each code.  Each element has its own mapping; two elements may use the same codes for different labels.  The mapping is a comma-separated list of {\tt code:label} pairs, for example \verb|0:OFF,10:ON,-1:FAULT|.  The codes need not be contiguous or nonnegative, but each code and each label may appear only once.  Labels must be nonempty valid UTF-8 text; they are matched exactly, including case and whitespace.  Within a label, the following escapes are recognized, and any other backslash sequence is an error:
+\begin{itemize}
+\item \verb|\,|, \verb|\:|, \verb|\\|, and \verb|\"| give a comma, colon, backslash, and double quote.
+\item \verb|\n|, \verb|\r|, and \verb|\t| give a newline, carriage return, and tab.
+\end{itemize}
+In a header, the usual namelist escaping is applied on top of this mapping.  For example, the mapping \verb|10:a\,b\:c\\d|, which labels code 10 as \verb|a,b:c\d|, is written as \verb|enum_values="10:a\\,b\\:c\\\\d"|.
+
+An enum element may not have a {\tt format\_string} or a nonzero {\tt field\_length}.  The data contain codes, not labels: ASCII data and {\tt fixed\_value} fields contain decimal codes, and binary data contains four bytes per code in the file's byte order.  Every code must appear in the mapping.  A value that was never set has code 0, which is valid only when the mapping includes code 0.
+
+Example:
+\begin{verbatim}
+SDDS6
+&parameter name=expected, type=enum, enum_values="0:OFF,10:ON,-1:FAULT",
+  fixed_value="10" &end
+&column name=state, type=enum, enum_values="0:OFF,10:ON,-1:FAULT" &end
+&data mode=ascii &end
+3
+0
+10
+-1
+\end{verbatim}
+
+The file {\tt SDDSlib/doc/enums.md} in the SDDS source distribution gives the full design of enums, including resource limits, the C and C++ library rules, and the behavior of the toolkit programs.
 
 \subsection{Structure of SDDS ASCII Data Pages}
 
@@ -266,7 +298,7 @@ If arrays have been defined, then the data for these arrays comes next.  There m
 
 If tabular-data columns have been defined, the data for these elements follows. If the \verb|no_row_counts| parameter of the {\tt data} command is zero, the first line of this section is expected to contain an integer giving the number of rows in the upcoming data page.  If \verb|no_row_counts| is non-zero, no such line is expected.  The remainder of the tabular data section has various forms depending on the parameters of the {\bf data} command, as discussed above.  The default format is that each line contains the whitespace-separated values for a single row of the tabular data.  
 
-For column and array data, string data containing whitespace characters must be enclosed in double-quotes.  For column, array, and parameter data, nonprintable character data should be ``escaped'' using C-style octal sequences.
+For column and array data, string data containing whitespace characters must be enclosed in double-quotes.  For column, array, and parameter data, nonprintable character data should be ``escaped'' using C-style octal sequences.  Enum data are written as decimal codes, never as labels.
 
 More than one data page may appear in the data set.  Subsequent data pages have the same structure as just described. If \verb|no_row_counts=1| is given in the {\tt data} command, then a blank line is taken to end each data set.  An invalid line (e.g., too few rows or invalid data) is treated as an error, and the rest of the file is ignored.
 
@@ -285,6 +317,7 @@ of a long signed integers followed by a sequence of characters.  The number
 of characters is equal to the value in the signed integer.  Note that
 the SDDS library has features that allow recognition and interpretation
 of big- and little-endian data representations, which are not described here.
+Enum values are stored as four-byte signed integer codes.
 
 The first element in the data page is the row count, which is a long
 signed integer.  This exists even in files that do not contain any
@@ -446,6 +479,7 @@ protections and should be used only for explicit single-thread builds.
 \begin{itemize}
 \item \progref{DefineArray} --- Defines a new array for a data set.
 \item \progref{DefineColumn} --- Defines a new tabular-data column for a data set.
+\item \progref{DefineEnumArray}, \progref{DefineEnumColumn}, \progref{DefineEnumParameter} --- Define a new enum array, column, or parameter with its mapping (SDDS6). See Section~\ref{sect:Cenum}.
 \item \progref{DefineParameter} --- Defines a new data table parameter for a data set. 
 \end{itemize}
 
@@ -474,8 +508,101 @@ protections and should be used only for explicit single-thread builds.
 \item \progref{NumberOfErrors} --- Returns the number of errors recorded since the last call to SDDS\_PrintErrors.
 \item \progref{PrintErrors} --- Prints the errors recorded since the last call to itself.
 \item \progref{PrintTypedValue} --- Prints any SDDS data type.
-\item \progref{Terminate} --- Terminates an SDDS data set, freeing all memory and closing the data set file. 
+\item \progref{Terminate} --- Terminates an SDDS data set, freeing all memory and closing the data set file.
 \end{itemize}
+
+\subsection{Enumerated Data}
+\label{sect:Cenum}
+
+The enum type of SDDS6 (Section~\ref{sect:enum}) has the type constant {\tt SDDS\_ENUM}, which is 12; the constants 1 through 11 are unchanged.  {\tt SDDS\_NUM\_TYPES} is now 12, and {\tt SDDS\_ANY\_NUMERIC\_TYPE}, {\tt SDDS\_ANY\_FLOATING\_TYPE}, and {\tt SDDS\_ANY\_INTEGER\_TYPE} now have the fixed values 0x10001, 0x10002, and 0x10003.  Enums are not numeric, integer, or floating types.  Because the definition structures and {\tt SDDS\_LAYOUT} have also changed, applications compiled against the headers of earlier releases must be recompiled; using them with the new library is unsafe.
+
+\subsubsection{Defining Enums}
+
+The ordinary definers, such as \progref{DefineColumn}, reject {\tt SDDS\_ENUM}.  Use \progref{DefineEnumColumn}, \progref{DefineEnumParameter}, or \progref{DefineEnumArray} instead.  Their arguments are those of the ordinary definers, with the type replaced by the mapping, for example \verb|"0:OFF,10:ON,-1:FAULT"|.  The mapping is given without the namelist escaping of the header.  The format string must be NULL or blank and the field length zero.  Enums must be defined in a new layout, before the layout is written and before a page is started.  The library writes the file as SDDS6 when it contains an enum.
+\begin{verbatim}
+int32_t codes[] = {0, 10, -1};
+if (SDDS_DefineEnumColumn(&dataset, "state", NULL, NULL, NULL, NULL,
+                          "0:OFF,10:ON,-1:FAULT", 0) < 0 ||
+    !SDDS_WriteLayout(&dataset) || !SDDS_StartPage(&dataset, 3) ||
+    !SDDS_SetColumn(&dataset, SDDS_SET_BY_NAME, codes, 3, "state") ||
+    !SDDS_WritePage(&dataset))
+  SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+\end{verbatim}
+
+\subsubsection{Reading and Setting Enum Values}
+
+The data of an enum element are {\tt int32\_t} codes.  The routines that set values, such as \progref{SetParameters}, \progref{SetRowValues}, \progref{SetColumn}, and \progref{SetArray}, take codes and reject any code that is not in the mapping.  The routines that return data in its own type, such as \progref{GetColumn}, \progref{GetParameter}, \progref{GetValue}, and \progref{GetArray}, return codes.  To get labels, use {\tt SDDS\_GetColumnInString}, \progref{GetParameterAsString}, {\tt SDDS\_GetParameterAsFormattedString}, or {\tt SDDS\_GetArrayInString}.  Routines that convert to or from numbers reject enums.  These include \progref{GetColumnInDoubles}, \progref{GetColumnInLong}, \progref{GetParameterAsDouble}, \progref{GetParameterAsLong}, \progref{GetArrayInDoubles}, \progref{SetColumnFromDoubles}, \progref{CastValue}, and \progref{ConvertToDouble}.  \progref{SetRowsOfInterest} matches the labels of an enum column.  The value of a page element that was never set is code 0, which is valid only when the mapping includes code 0; pages are checked when they are read and written.
+
+Each definition structure has the members {\tt enum\_values}, the canonical mapping text, and {\tt enum\_definition}, the parsed mapping.  The dataset owns both; do not free or modify them.  The {\tt enum\_values} field is also returned by \progref{GetColumnInformation}, \progref{GetParameterInformation}, and \progref{GetArrayInformation}, as an allocated copy.  The mapping of an existing element cannot be changed through the routines that change other information fields.
+
+\subsubsection{Enum Mapping Routines}
+
+The following routines, declared in {\tt SDDS.h}, work with an {\tt SDDS\_ENUM\_DEFINITION}, either one created with {\tt SDDS\_CreateEnumDefinition} or the {\tt enum\_definition} member of a definition structure:
+\begin{verbatim}
+SDDS_ENUM_DEFINITION *SDDS_CreateEnumDefinition(const char *values);
+void SDDS_FreeEnumDefinition(SDDS_ENUM_DEFINITION *definition);
+const char *SDDS_EnumValues(const SDDS_ENUM_DEFINITION *definition);
+int32_t SDDS_EnumCount(const SDDS_ENUM_DEFINITION *definition);
+int32_t SDDS_EnumEntry(const SDDS_ENUM_DEFINITION *definition, int32_t index,
+                       int32_t *code, const char **label);
+const char *SDDS_EnumCodeToLabel(const SDDS_ENUM_DEFINITION *definition,
+                                 int32_t code);
+int32_t SDDS_EnumLabelToCode(const SDDS_ENUM_DEFINITION *definition,
+                             const char *label, int32_t *code);
+int32_t SDDS_EnumDefinitionsEqual(const SDDS_ENUM_DEFINITION *a,
+                                  const SDDS_ENUM_DEFINITION *b);
+int32_t SDDS_ValidateEnumData(const SDDS_ENUM_DEFINITION *definition,
+                              const int32_t *codes, int64_t count);
+int32_t SDDS_RemapEnumValues(const SDDS_ENUM_DEFINITION *source,
+                             const SDDS_ENUM_DEFINITION *target,
+                             const int32_t *input, int32_t *output,
+                             int64_t count);
+int32_t SDDS_SprintEnumValue(const SDDS_ENUM_DEFINITION *definition,
+                             const int32_t *codes, int64_t index,
+                             const char *format, char *buffer,
+                             size_t bufferSize, uint32_t mode, double factor,
+                             int32_t showCodes);
+\end{verbatim}
+\begin{itemize}
+\item {\tt SDDS\_CreateEnumDefinition} parses a mapping and returns a new definition, or NULL with an error recorded.  Free it with {\tt SDDS\_FreeEnumDefinition}.
+\item {\tt SDDS\_EnumValues} returns the canonical mapping text.  {\tt SDDS\_EnumCount} returns the number of codes (0 for NULL), and {\tt SDDS\_EnumEntry} returns the code and label at a position, in the order of the mapping, and returns 0 if the position is out of range.  Strings returned by these routines and by {\tt SDDS\_EnumCodeToLabel} belong to the definition and remain valid as long as it does.
+\item {\tt SDDS\_EnumCodeToLabel} returns the label of a code, or NULL if the code is not in the mapping.  {\tt SDDS\_EnumLabelToCode} stores the code of a label in {\tt *code} and returns 1, or returns 0 if the label is not in the mapping.  Labels are matched exactly.
+\item {\tt SDDS\_EnumDefinitionsEqual} returns 1 if two mappings pair the same codes with the same labels, in any order.
+\item {\tt SDDS\_ValidateEnumData} returns 1 if every code is in the mapping, and otherwise records an error naming the first bad code and returns 0.  {\tt SDDS\_ValidateEnumPage(SDDS\_DATASET *dataset)} checks all enum data of the current page; use it after changing enum data directly in the dataset's buffers.
+\item {\tt SDDS\_RemapEnumValues} converts codes of one mapping to the codes of another with the same labels.  It checks every input value first and leaves {\tt output} unchanged if any label is missing from the target.
+\item {\tt SDDS\_SprintEnumValue} prints the label of {\tt codes[index]}, quoted as a string value would be unless {\tt mode} includes {\tt SDDS\_PRINT\_NOQUOTES}.  If {\tt showCodes} is nonzero, it prints the code instead.  The format, if not NULL, must be a string format such as \verb|%s|, and {\tt factor} must be 1.
+\end{itemize}
+
+\subsubsection{Copying and Converting Enums}
+
+The ordinary copy, append, and transfer routines require equal mappings for enum elements copied between datasets; they do not convert codes.  Programs that copy selected or renamed elements can check this with
+\begin{verbatim}
+int32_t SDDS_CheckEnumCopy(SDDS_DATASET *target, SDDS_DATASET *source,
+                           int32_t kind);
+int32_t SDDS_CheckEnumFieldCompatibility(SDDS_DATASET *target,
+                                         SDDS_DATASET *source, int32_t kind,
+                                         int32_t targetIndex,
+                                         int32_t sourceIndex);
+\end{verbatim}
+where {\tt kind} is 0 for columns, 1 for parameters, and 2 for arrays.  {\tt SDDS\_CheckEnumCopy} checks the elements that have the same name in both datasets.
+
+To convert explicitly, as {\tt sddscast} does, set up the output layout as a copy of the input layout, configure each conversion, and copy each page:
+\begin{verbatim}
+int32_t SDDS_ConfigureEnumConversion(SDDS_DATASET *target, int32_t kind,
+                                     int32_t index, int32_t targetType,
+                                     const char *mapping);
+int32_t SDDS_CopyPageWithEnumConversions(SDDS_DATASET *target,
+                                         SDDS_DATASET *source);
+\end{verbatim}
+{\tt SDDS\_ConfigureEnumConversion} changes element {\tt index} of the given {\tt kind} in a write-mode output layout that has not been written, has no page started, and is not deferred by {\tt SDDS\_DeferSavingLayout}.  The allowed conversions are from enum to {\tt SDDS\_ENUM} (remapping by label), {\tt SDDS\_LONG} (codes), or {\tt SDDS\_STRING} (labels), and from {\tt SDDS\_LONG} or {\tt SDDS\_STRING} to {\tt SDDS\_ENUM}.  Every conversion to an enum requires the new mapping in {\tt mapping}.  {\tt SDDS\_CopyPageWithEnumConversions} starts a page in the target and fills each of its elements, other than fixed parameters, from the element of the same name in the source page, converting where configured.  It fails if a code or label has no match in the target mapping.
+
+Exporters to formats that have no enum type should call {\tt SDDS\_CheckEnumExport(SDDS\_DATASET *dataset)}, which returns 0 with an error if the dataset has any enum element.
+
+\subsubsection{Reader Limits}
+
+By default, a single SDDS6 header command may be at most 16~MiB and a single mapping at most 1~MiB.  {\tt SDDS\_SetEnumReaderLimits(uint64\_t layoutBytes, uint64\_t mappingBytes)} changes these limits for the calling thread; the mapping limit may not exceed the command limit, which must be less than {\tt INT32\_MAX}.  {\tt SDDS\_GetEnumLayoutLimit()} and {\tt SDDS\_GetEnumMappingLimit()} return the current limits.
+
+The file {\tt SDDSlib/doc/enums.md} in the SDDS source distribution describes these routines and their rules in more detail.
 
 \section{The SDDS++ C++ Library}
 \label{sect:sddspp}
@@ -489,7 +616,7 @@ applications and for MPI I/O; MPI support is deliberately outside SDDS++.
 The public declarations are in \verb|SDDS.hpp|, all public names are in the
 {\tt sdds} namespace, and the link-library name is {\tt SDDSpp}.  The product
 name returned by {\tt sdds::libraryName} is ``SDDS++''.  The library supports
-SDDS protocol versions 1 through 5, all current SDDS types, ASCII and binary
+SDDS protocol versions 1 through 6, all current SDDS types including enums, ASCII and binary
 data, row-major and column-major data, both byte orders, arrays, associates,
 header includes, standard input and output, and gzip, XZ, and LZMA compression.
 
@@ -561,6 +688,7 @@ short & {\tt Type::Int16} & {\tt std::int16\_t} \\
 ushort & {\tt Type::UInt16} & {\tt std::uint16\_t} \\
 string & {\tt Type::String} & {\tt std::string} \\
 character & {\tt Type::Character} & {\tt char} \\
+enum & {\tt Type::Enum} & {\tt sdds::EnumValue} \\
 \end{tabular}
 \end{center}
 
@@ -573,6 +701,15 @@ access is available through methods such as {\tt parameterAs<T>},
 or invalid narrowing throws {\tt TypeError}; floating-point-to-integer
 conversion requires an explicit {\tt RoundingMode} unless the value is already
 integral.
+
+An enum value is an {\tt sdds::EnumValue}, a structure holding the
+{\tt std::int32\_t} code, so that it cannot be mistaken for an ordinary
+integer.  Each enum definition has a {\tt FieldMetadata::enumDefinition}
+member, a {\tt std::shared\_ptr<const sdds::EnumDefinition>} that holds its
+mapping and is required for {\tt Type::Enum}.  The ordinary conversions reject
+enums; use {\tt convertEnumScalar} and {\tt convertEnumValues}
+(Section~\ref{CppEnums}).  The C++ API generation, {\tt sdds::cppApiVersion},
+is 3; applications built against earlier generations must be rebuilt.
 
 \subsection{Input Routines}
 
@@ -693,7 +830,8 @@ sdds::Layout layout = builder.build();
 Section~\ref{sect:header}.  {\tt AssociateDefinition} represents an
 {\tt associate} header command.  SDDS++ selects an output protocol version that
 is at least {\tt WriterOptions::minimumVersion} and is sufficient for the
-features and types in the layout.
+features and types in the layout.  A layout with an enum is always written
+as SDDS6.
 
 \subsubsection{Writing Pages}
 
@@ -731,6 +869,14 @@ in place.  This is useful when data arrives in blocks.  All required page
 values and compatible row counts must be present when {\tt commitPage} is
 called.  As with {\tt Reader}, the {\tt Writer} destructor closes an open
 object, while explicit {\tt close} reports finalization errors directly.
+
+If a page is rejected before any of it is written, for example because a
+value is invalid, the writer is left as it was: a page under construction
+with {\tt commitPage} keeps its values so that they can be corrected, and
+the writer may be used for further pages.  If writing fails after part of a
+page has been written, the output may end with an incomplete page; later
+writes and {\tt close} then throw {\tt StateError} naming the original
+failure.
 
 \subsection{Generalized I/O and Compression}
 
@@ -926,7 +1072,9 @@ Section~\ref{CppConversions}.
 Convert values between SDDS types with range and narrowing checks.  Numeric
 overflow and invalid narrowing are rejected.  Floating-point-to-integer
 conversion requires a rounding policy other than {\tt Reject} unless the value
-is already an exact integer.
+is already an exact integer.  A source or target of {\tt Type::Enum} is
+rejected, even when both types are the same; use the functions of
+Section~\ref{CppEnums}.
 \item {\bf synopsis:}
 \begin{verbatim}
 sdds::Scalar sdds::convertScalar(
@@ -951,6 +1099,88 @@ A new scalar or homogeneous values variant containing the converted data.
 conversion is invalid.
 \item {\bf see also:}\newline
 Sections~\ref{CppPageTypedAccess} and \ref{CppPageTransforms}.
+\end{itemize}
+
+\subsection{sdds::EnumDefinition and enum conversions}
+\label{CppEnums}
+
+\begin{itemize}
+\item {\bf name:}\newline
+{\tt sdds::EnumValue}, {\tt sdds::EnumDefinition}, {\tt sdds::remapEnum},
+{\tt sdds::convertEnumScalar}, {\tt sdds::convertEnumValues}
+\item {\bf description:}\newline
+Represent SDDS6 enum values and their mappings (Section~\ref{sect:enum}), and
+convert them explicitly.  {\tt EnumValue} holds one code.  An
+{\tt EnumDefinition} is an immutable mapping parsed from the same text as the
+{\tt enum\_values} field, without the namelist escaping of the header.
+{\tt label} and {\tt code} look up one value.  {\tt remapEnum} gives the code
+that the target mapping uses for the label of a source code.
+{\tt convertEnumScalar} and {\tt convertEnumValues} convert an enum to
+{\tt Type::Int32} (its code), {\tt Type::String} (its label), or
+{\tt Type::Enum} with another mapping (by label), and convert
+{\tt Type::Int32} codes or {\tt Type::String} labels to {\tt Type::Enum}.
+\item {\bf synopsis:}
+\begin{verbatim}
+struct sdds::EnumValue { std::int32_t code = 0; };
+
+class sdds::EnumDefinition {
+ public:
+  explicit EnumDefinition(std::string_view mapping,
+                          std::uint64_t maxBytes = 1024U * 1024U);
+  std::string_view values() const noexcept;
+  std::string_view label(std::int32_t code) const;
+  std::int32_t code(std::string_view label) const;
+  bool operator==(const EnumDefinition &other) const noexcept;
+};
+
+sdds::EnumValue sdds::remapEnum(sdds::EnumValue value,
+    const sdds::EnumDefinition &source, const sdds::EnumDefinition &target);
+
+sdds::Scalar sdds::convertEnumScalar(const sdds::Scalar &value,
+    sdds::Type target, const sdds::EnumDefinition *sourceDictionary,
+    const sdds::EnumDefinition *targetDictionary = nullptr);
+
+sdds::Values sdds::convertEnumValues(const sdds::Values &values,
+    sdds::Type target, const sdds::EnumDefinition *sourceDictionary,
+    const sdds::EnumDefinition *targetDictionary = nullptr);
+\end{verbatim}
+\item {\bf arguments:}
+\begin{itemize}
+\item {\tt mapping} --- A comma-separated list of {\tt code:label} pairs, such
+as \verb|"0:OFF,10:ON,-1:FAULT"|.
+\item {\tt maxBytes} --- The largest mapping accepted.
+\item {\tt value}, {\tt values} --- The values to convert.
+\item {\tt target} --- {\tt Type::Enum}, {\tt Type::Int32}, or
+{\tt Type::String}.
+\item {\tt sourceDictionary} --- The mapping of enum input; required when the
+input is an enum.
+\item {\tt targetDictionary} --- The mapping of the result; required when
+{\tt target} is {\tt Type::Enum}.
+\end{itemize}
+\item {\bf return value:}\newline
+{\tt values} returns the canonical mapping text, {\tt label} the label of a
+code, and {\tt code} the code of a label.  Two definitions compare equal when
+they pair the same codes with the same labels, in any order.  The conversion
+functions return new variants with the converted data.
+\item {\bf exceptions:}\newline
+{\tt sdds::FormatError} if a mapping is invalid or too long.
+{\tt sdds::TypeError} if a code or label is not in the mapping, a required
+mapping is missing, or the types are not one of the conversions above.
+\item {\bf example:}
+\begin{verbatim}
+auto states = std::make_shared<const sdds::EnumDefinition>(
+    "0:OFF,10:ON,-1:FAULT");
+sdds::ColumnDefinition state;
+state.name = "state";
+state.type = sdds::Type::Enum;
+state.enumDefinition = states;
+auto layout = sdds::LayoutBuilder().addColumn(state).build();
+sdds::Page page(std::make_shared<const sdds::Layout>(layout));
+page.setColumn("state", std::vector<sdds::EnumValue>{{0}, {10}, {-1}});
+\end{verbatim}
+\item {\bf see also:}\newline
+Sections~\ref{CppConversions} and \ref{CppLayoutBuilder}, and
+{\tt SDDSlib/doc/enums.md} in the SDDS source distribution.
 \end{itemize}
 
 \subsection{sdds::Layout}
@@ -1342,7 +1572,8 @@ struct sdds::ReaderOptions {
 \end{verbatim}
 {\tt ReaderLimits} bounds rows per page, elements per field, string bytes,
 layout-command bytes, decompressed bytes, transformation output elements,
-include depth, projected fields, and page-index entries.
+include depth, projected fields, page-index entries, and the decoded bytes of
+one enum mapping ({\tt maxEnumDefinitionBytes}, 1~MiB by default).
 \item {\bf arguments:}\newline
 These structures are passed by value to reader factory methods.  Set only the
 members that differ from the defaults.
@@ -2476,8 +2707,8 @@ int32\_t SDDS\_DefineArray(SDDS\_TABLE *SDDS\_table, char *name, char *symbol, c
 \item {\bf units:} A NULL-terminated character string giving the units of the array. If none is desired, pass NULL.
 \item {\bf description:} A NULL-terminated character string giving a description of the array. If none is desired, pass NULL.
 \item {\bf format\_string:} A NULL-terminated character string giving a  printf format string to be used to print the data for ASCII output. If NULL is passed, a reasonable default will be chosen.
-\item {\bf type:} An integer value specifying the data type of the array. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
-\item {\bf field\_length:} An integer value giving the length of the field allotted to the array for ASCII output. Ignored if zero. If negative, the field length is the absolute value, but leading and trailing white-space are eliminated from data of type SDDS\_STRING upon readin.
+\item {\bf type:} An integer value specifying the data type of the array. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumArray} to define an enum.
+\item {\bf field\_length:} An integer value giving the length of the field allotted to the array in ASCII data that is read. Ignored if zero. If negative, the field length is the absolute value, but leading and trailing white-space are eliminated from data of type SDDS\_STRING upon readin. ASCII output is always free-format, and the field length is not written to the header.
 \item {\bf dimensions:} An integer value giving the number of dimensions of the array. Must be greater than 0.
 \item {\bf group\_name:} A NULL-terminated character string giving the name of the array group to which the array belongs. This mechanism allows the user to indicate that different arrays are related (e.g., parallel to one another).
 \end{itemize}
@@ -2511,8 +2742,8 @@ int32\_t SDDS\_DefineColumn(SDDS\_TABLE *SDDS\_table, char *name, char *symbol, 
 \item {\bf units:} A NULL-terminated character string giving the units of the column. If none is desired, pass NULL.
 \item {\bf description:} A NULL-terminated character string giving a description of the column. If none is desired, pass NULL.
 \item {\bf format\_string:} A NULL-terminated character string giving a  printf format string to be used to print the data for ASCII output. If NULL is passed, a reasonable default will be chosen.
-\item {\bf type:} An integer value specifying the data type of the column. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
-\item {\bf field\_length:} An integer value given the length of the field allotted to the column for ASCII output. Ignored if zero. If negative, the field length is the absolute value, but leading and trailing white-space are eliminated from data of type SDDS\_STRING upon readin.
+\item {\bf type:} An integer value specifying the data type of the column. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumColumn} to define an enum.
+\item {\bf field\_length:} An integer value giving the length of the field allotted to the column in ASCII data that is read. Ignored if zero. If negative, the field length is the absolute value, but leading and trailing white-space are eliminated from data of type SDDS\_STRING upon readin. ASCII output is always free-format, and the field length is not written to the header.
 \end{itemize}
 \item {\bf return value:}\newline
 On success, returns the index of the newly-defined column. Returns -1 on failure and records an error message.
@@ -2525,6 +2756,94 @@ On success, returns the index of the newly-defined column. Returns -1 on failure
 \item \progref{GetColumnNames}
 \item \progref{NumberOfErrors}
 \item \progref{PrintErrors}
+\end{itemize}
+\end{itemize}
+
+\subsection{SDDS\_DefineEnumArray}
+\label{SDDS_DefineEnumArray}
+
+\begin{itemize}
+\item {\bf name:}\newline
+SDDS\_DefineEnumArray
+\item {\bf description:}\newline
+Defines an enum array and its mapping (SDDS6).  See Section~\ref{sect:Cenum}.
+\item {\bf synopsis:} \#include "SDDS.h"\newline
+int32\_t SDDS\_DefineEnumArray(SDDS\_DATASET *dataset, const char *name, const char *symbol, const char *units, const char *description, const char *format, const char *values, int32\_t fieldLength, int32\_t dimensions, const char *groupName)
+\item {\bf arguments:}
+\begin{itemize}
+\item {\bf dataset:} Address of the SDDS\_DATASET structure for the data set.  Its layout must not have been written, and no page may have been started.
+\item {\bf name, symbol, units, description, dimensions, groupName:} As for \progref{DefineArray}.
+\item {\bf format:} Must be NULL or blank.
+\item {\bf values:} The mapping, a comma-separated list of {\tt code:label} pairs, such as \verb|"0:OFF,10:ON,-1:FAULT"|.  It is given without the namelist escaping of the header.
+\item {\bf fieldLength:} Must be 0.
+\end{itemize}
+\item {\bf return value:}\newline
+On success, returns the index of the newly-defined array. Returns -1 on failure and records an error message.  The array data are {\tt int32\_t} codes, each of which must be in the mapping.
+\item {\bf see also:}
+\begin{itemize}
+\item \progref{DefineArray}
+\item \progref{DefineEnumColumn}
+\item \progref{DefineEnumParameter}
+\item \progref{SetArray}
+\end{itemize}
+\end{itemize}
+
+\subsection{SDDS\_DefineEnumColumn}
+\label{SDDS_DefineEnumColumn}
+
+\begin{itemize}
+\item {\bf name:}\newline
+SDDS\_DefineEnumColumn
+\item {\bf description:}\newline
+Defines an enum column and its mapping (SDDS6).  See Section~\ref{sect:Cenum}.
+\item {\bf synopsis:} \#include "SDDS.h"\newline
+int32\_t SDDS\_DefineEnumColumn(SDDS\_DATASET *dataset, const char *name, const char *symbol, const char *units, const char *description, const char *format, const char *values, int32\_t fieldLength)
+\item {\bf arguments:}
+\begin{itemize}
+\item {\bf dataset:} Address of the SDDS\_DATASET structure for the data set.  Its layout must not have been written, and no page may have been started.
+\item {\bf name, symbol, units, description:} As for \progref{DefineColumn}.
+\item {\bf format:} Must be NULL or blank.
+\item {\bf values:} The mapping, a comma-separated list of {\tt code:label} pairs, such as \verb|"0:OFF,10:ON,-1:FAULT"|.  It is given without the namelist escaping of the header.
+\item {\bf fieldLength:} Must be 0.
+\end{itemize}
+\item {\bf return value:}\newline
+On success, returns the index of the newly-defined column. Returns -1 on failure and records an error message.  The column data are {\tt int32\_t} codes, each of which must be in the mapping.
+\item {\bf see also:}
+\begin{itemize}
+\item \progref{DefineColumn}
+\item \progref{DefineEnumArray}
+\item \progref{DefineEnumParameter}
+\item \progref{SetColumn}
+\item \progref{SetRowValues}
+\end{itemize}
+\end{itemize}
+
+\subsection{SDDS\_DefineEnumParameter}
+\label{SDDS_DefineEnumParameter}
+
+\begin{itemize}
+\item {\bf name:}\newline
+SDDS\_DefineEnumParameter
+\item {\bf description:}\newline
+Defines an enum parameter and its mapping (SDDS6).  See Section~\ref{sect:Cenum}.
+\item {\bf synopsis:} \#include "SDDS.h"\newline
+int32\_t SDDS\_DefineEnumParameter(SDDS\_DATASET *dataset, const char *name, const char *symbol, const char *units, const char *description, const char *format, const char *values, char *fixedValue)
+\item {\bf arguments:}
+\begin{itemize}
+\item {\bf dataset:} Address of the SDDS\_DATASET structure for the data set.  Its layout must not have been written, and no page may have been started.
+\item {\bf name, symbol, units, description:} As for \progref{DefineParameter}.
+\item {\bf format:} Must be NULL or blank.
+\item {\bf values:} The mapping, a comma-separated list of {\tt code:label} pairs, such as \verb|"0:OFF,10:ON,-1:FAULT"|.  It is given without the namelist escaping of the header.
+\item {\bf fixedValue:} NULL, or a string giving the permanent value of the parameter as a decimal code, such as \verb|"10"|.  The code must be in the mapping.
+\end{itemize}
+\item {\bf return value:}\newline
+On success, returns the index of the newly-defined parameter. Returns -1 on failure and records an error message.  The parameter value is an {\tt int32\_t} code, which must be in the mapping.
+\item {\bf see also:}
+\begin{itemize}
+\item \progref{DefineEnumArray}
+\item \progref{DefineEnumColumn}
+\item \progref{DefineParameter}
+\item \progref{SetParameters}
 \end{itemize}
 \end{itemize}
 
@@ -2546,7 +2865,7 @@ int32\_t SDDS\_DefineParameter(SDDS\_TABLE *SDDS\_table, char *name, char *symbo
 \item {\bf units:} A NULL-terminated character string giving the units of the parameter. If none is desired, pass NULL.
 \item {\bf description:} A NULL-terminated character string giving a description of the parameter. If none is desired, pass NULL.
 \item {\bf format\_string:} A NULL-terminated character string giving a  printf format string to be used to print the data for ASCII output. If NULL is passed, a reasonable default will be chosen.
-\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumParameter} to define an enum.
 \item {\bf fixed\_value:} A NULL-terminated character string giving the permanent value of the parameter. For data that is not of type SDDS\_STRING, the string should be prepared using, for example, sprintf.
 \end{itemize}
 \item {\bf return value:}\newline
@@ -2582,7 +2901,7 @@ int32\_t SDDS\_DefineParameter1(SDDS\_TABLE *SDDS\_table, char *name, char *symb
 \item {\bf units:} A NULL-terminated character string giving the units of the parameter. If none is desired, pass NULL.
 \item {\bf description:} A NULL-terminated character string giving a description of the parameter. If none is desired, pass NULL.
 \item {\bf format\_string:} A NULL-terminated character string giving a  printf format string to be used to print the data for ASCII output. If NULL is passed, a reasonable default will be chosen.
-\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumParameter} to define an enum.
 \item {\bf fixed\_value:} A pointer to a numerical variable giving the permanent value of the parameter.
 \end{itemize}
 \item {\bf return value:}\newline
@@ -2615,7 +2934,7 @@ int32\_t SDDS\_DefineSimpleColumn(SDDS\_TABLE *SDDS\_table, char *name, char *un
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
 \item {\bf name:} A NULL-terminated character string giving the name of the column. Must be supplied.
 \item {\bf units:} A NULL-terminated character string giving the units of the column. If none is desired, pass NULL.
-\item {\bf type:} An integer value specifying the data type of the column. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the column. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumColumn} to define an enum.
 \end{itemize}
 \item {\bf return value:}\newline
 Returns 1 on success. On failure, returns 0 and records an error message.
@@ -2647,7 +2966,7 @@ int32\_t SDDS\_DefineColumns(SDDS\_TABLE *SDDS\_table, int32\_t number, char **n
 \item {\bf number:} The number of columns to be defined.
 \item {\bf name:} An array of NULL-terminated character strings giving the names of the columns. Must be supplied.
 \item {\bf units:} An array of NULL-terminated character strings giving the units of the columns. If none is desired, pass NULL.
-\item {\bf type:} An integer value specifying the data type of the columns. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the columns. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumColumn} to define an enum.
 \end{itemize}
 \item {\bf return value:}\newline
 Returns 1 on success. On failure, returns 0 and records an error message.
@@ -2678,7 +2997,7 @@ int32\_t SDDS\_DefineSimpleParameter(SDDS\_TABLE *SDDS\_table, char *name, char 
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
 \item {\bf name:} A NULL-terminated character string giving the name of the parameter. Must be supplied.
 \item {\bf units:} A NULL-terminated character string giving the units of the parameter. If none is desired, pass NULL.
-\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumParameter} to define an enum.
 \end{itemize}
 \item {\bf return value:}\newline
 Returns 1 on success. On failure, returns 0 and records an error message.
@@ -2711,7 +3030,7 @@ int32\_t SDDS\_DefineSimpleParameters(SDDS\_TABLE *SDDS\_table, int32\_t number,
 \item {\bf number:} The number of parameters to be defined.
 \item {\bf name:} An array of NULL-terminated character strings giving the names of the parameters. Must be supplied.
 \item {\bf units:} An array of NULL-terminated character strings giving the units of the parameters. If none is desired, pass NULL.
-\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.
+\item {\bf type:} An integer value specifying the data type of the parameter. Must be one of the following constants, defined in  SDDS.h: SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.  SDDS\_ENUM is rejected; use \progref{DefineEnumParameter} to define an enum.
 \end{itemize}
 \item {\bf return value:}\newline
 Returns 1 on success. On failure, returns 0 and records an error message.
@@ -3113,7 +3432,7 @@ int32\_t SDDS\_GetArrayInformation(SDDS\_TABLE *SDDS\_table, char *field\_name, 
 \item {\bf arguments:}
 \begin{itemize}
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
-\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.
+\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.  For an enum, the {\tt enum\_values} field returns its mapping, which the caller frees like any other string returned here.
 \item {\bf memory:} The address in which to place the information. Should have type {\em data-type}* in the user's program, where {\em data-type} is the data type of the information. Note that for STRING information, {\em data-type} is char *. If memory is NULL, the existence and type of the information will be verified; the type will be returned as usual.
 \item {\bf mode:} One of the following constants (defined in SDDS.h):
 \begin{itemize}
@@ -3177,7 +3496,7 @@ int32\_t SDDS\_GetArrayType(SDDS\_TABLE *SDDS\_table, int32\_t array\_index)
 \item {\bf array\_index:} The integer index of the array in the data set. Returned by SDDS\_DefineArray or obtained from SDDS\_GetArrayIndex.
 \end{itemize}
 \item {\bf return value:}\newline
-On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING.\newline
+On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, SDDS\_STRING, or SDDS\_ENUM.\newline
 \newline
 On failure, returns -1 and records an error message. 
 \end{itemize}
@@ -3392,7 +3711,7 @@ int32\_t SDDS\_GetColumnInformation(SDDS\_TABLE *SDDS\_table, char *field\_name,
 \item {\bf arguments:}
 \begin{itemize}
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
-\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.
+\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.  For an enum, the {\tt enum\_values} field returns its mapping, which the caller frees like any other string returned here.
 \item {\bf memory:} The address in which to place the information. Should have type {\em data-type}* in the user's program, where {\em data-type} is the data type of the information. Note that for STRING information, {\em data-type} is char *. If memory is NULL, the existence and type of the information will be verified; the type will be returned as usual.
 \item {\bf mode:} One of the following constants (defined in SDDS.h):
 \begin{itemize}
@@ -3456,7 +3775,7 @@ int32\_t SDDS\_GetColumnType(SDDS\_TABLE *SDDS\_table, int32\_t column\_index)
 \item {\bf column\_index:} The integer index of the column in the data set. Returned by SDDS\_DefineColumn or obtained from SDDS\_GetColumnIndex.
 \end{itemize}
 \item {\bf return value:}\newline
-On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING. On failure, returns -1 and records an error message.
+On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, SDDS\_STRING, or SDDS\_ENUM. On failure, returns -1 and records an error message.
 \item {\bf see also:}
 \begin{itemize}
 \item \progref{DefineColumn}
@@ -3644,7 +3963,7 @@ char *SDDS\_GetParameterAsString(SDDS\_TABLE *SDDS\_table, char *parameter\_name
 \item {\bf memory:} Pointer to memory in which to place the value of the parameter. If NULL, memory is allocated.
 \end{itemize}
 \item {\bf return value:}\newline
-On success, returns a pointer to the location in which the data has been placed. The value will have been converted to a string value if it was not already. This data is newly-allocated, and may be modified as needed by the caller. On failure, returns NULL and records an error message.
+On success, returns a pointer to the location in which the data has been placed. The value will have been converted to a string value if it was not already. This data is newly-allocated, and may be modified as needed by the caller. For an enum parameter, the label of the code is returned. On failure, returns NULL and records an error message; this includes a string parameter whose value was never set and an enum parameter whose code is not in its mapping.
 \item {\bf see also:}
 \begin{itemize}
 \item \progref{NumberOfErrors}
@@ -3750,7 +4069,7 @@ int32\_t SDDS\_GetParameterInformation(SDDS\_TABLE *SDDS\_table, char *field\_na
 \item {\bf arguments:}
 \begin{itemize}
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
-\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.
+\item {\bf field\_name:} A NULL terminated string giving the name of the field that information is requested for. These field names are identical to the names used in the namelist commands.  For an enum, the {\tt enum\_values} field returns its mapping, which the caller frees like any other string returned here.
 \item {\bf memory:} The address in which to place the information. Should have type {\em data-type}* in the user's program, where {\em data-type} is the data type of the information. Note that for STRING information, {\em data-type} is char *. If memory is NULL, the existence and type of the information will be verified; the type will be returned as usual.
 \item {\bf mode:} One of the following constants (defined in SDDS.h):
 \begin{itemize}
@@ -3814,7 +4133,7 @@ int32\_t SDDS\_GetParameterType(SDDS\_TABLE *SDDS\_table, int32\_t parameter\_in
 \item {\bf parameter\_index:} The integer index of the parameter in the data set. Returned by SDDS\_DefineParameter or obtained from SDDS\_GetParameterIndex.
 \end{itemize}
 \item {\bf return value:}\newline
-On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING. On failure, returns -1 and records an error message.
+On success, returns a non-negative integer giving the SDDS data type; this will be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, SDDS\_STRING, or SDDS\_ENUM. On failure, returns -1 and records an error message.
 \item {\bf see also:}
 \begin{itemize}
 \item \progref{DefineParameter}
@@ -3861,7 +4180,7 @@ Returns the size of the data type in bytes.
 int32\_t SDDS\_GetTypeSize(int32\_t sdds\_type);
 \item {\bf arguments:}
 \begin{itemize}
-\item {\bf sdds\_type:} The SDDS data type for which the size is wanted. Must be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, or SDDS\_STRING
+\item {\bf sdds\_type:} The SDDS data type for which the size is wanted. Must be one of the constants (defined in SDDS.h) SDDS\_LONGDOUBLE, SDDS\_DOUBLE, SDDS\_FLOAT, SDDS\_LONG64, SDDS\_ULONG64, SDDS\_LONG, SDDS\_ULONG, SDDS\_SHORT, SDDS\_USHORT, SDDS\_CHARACTER, SDDS\_STRING, or SDDS\_ENUM (whose size is that of the {\tt int32\_t} code)
 \end{itemize}
 \item {\bf return value:}\newline
 On success, returns a positive integer giving the size of the data type in bytes. On failure, returns -1 and records an error message. 
@@ -4168,7 +4487,7 @@ Returns the number of parameters.
 \item {\bf name:}\newline
 SDDS\_PrintErrors
 \item {\bf description:}\newline
-Prints the error history to a specified FILE stream. When an error is encountered by SDDS library routines, most record an error message that may be retrieved with this facility.
+Prints the error history to a specified FILE stream. When an error is encountered by SDDS library routines, most record an error message that may be retrieved with this facility.  The history of each thread holds at most 10000 entries; when it is full, the oldest messages are discarded, and the number discarded is printed after the {\tt Error:} line.  \progref{ClearErrors} empties the history and resets that count.
 \item {\bf synopsis:} \#include "SDDS.h"\newline
 void SDDS\_PrintErrors(FILE *fp, int32\_t mode)
 \item {\bf arguments:}
@@ -4734,7 +5053,7 @@ int32\_t SDDS\_SetRowsOfInterest(SDDS\_TABLE *SDDS\_table, char *selection\_colu
 \item {\bf arguments:}
 \begin{itemize}
 \item {\bf SDDS\_table:} Address of the SDDS\_TABLE structure for the data set.
-\item {\bf selection\_column:} A NULL-terminated character string giving the name of the column the values in which will be used for modifying the acceptance status of each row. The column must be of type SDDS\_STRING.
+\item {\bf selection\_column:} A NULL-terminated character string giving the name of the column the values in which will be used for modifying the acceptance status of each row. The column must be of type SDDS\_STRING or SDDS\_ENUM; for an enum column, the labels are matched, not the codes.
 \item {\bf matching\_string:} A NULL-terminated, optionally wildcard-containing character string to which the entries in the selection column are matched.
 \item {\bf logic:} A word of bit flags indicating how to combine the previous status of each row with the acceptance status based on matching to the matching\_string. See the manual entry for SDDS\_Logic for details.
 \end{itemize}

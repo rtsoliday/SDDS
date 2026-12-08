@@ -39,6 +39,48 @@ def test_sdds6_copy_does_not_declare_inherited_header_lines(tmp_path, suffix):
   assert [float(v) for v in stream(output, "-columns=x")] == [10.0, 20.0, 30.0]
 
 
+def lines(path, *args):
+  return run("sdds2stream", path, *args).stdout.split("\n")[:-1]
+
+
+FIXED_WIDTH_ROWS = ['"ab   " 1.234560000000000e+05', '"c d  " -2.500000000000000e+00']
+
+
+@pytest.mark.parametrize("suffix", ["", ".gz"])
+def test_sdds6_output_does_not_declare_field_length(tmp_path, suffix):
+  """F-040: fixed-width input copied to SDDS6 ASCII must read back unchanged."""
+  source, output = tmp_path / "fixed.sdds", tmp_path / f"enum.sdds{suffix}"
+  source.write_text("SDDS1\n&column name=s, type=string, field_length=5 &end\n"
+                    "&column name=x, type=double, field_length=10 &end\n"
+                    "&column name=state, type=long &end\n"
+                    "&data mode=ascii, no_row_counts=1 &end\n"
+                    "ab     123456.0 1\nc d        -2.5 0\n", encoding="utf8")
+  assert lines(source, "-columns=s,x") == FIXED_WIDTH_ROWS
+  run("sddscast", source, output, "-cast=column,state,long,enum",
+      "-enumValues=column,state,0:OFF,1:ON")
+  assert lines(output, "-columns=s,x") == FIXED_WIDTH_ROWS
+  assert lines(output, "-columns=state", "-noquotes") == ["ON", "OFF"]
+  if not suffix:
+    assert "field_length" not in output.read_text(encoding="utf8").split("&data")[0]
+
+
+@pytest.mark.parametrize("route", [["-ascii"], ["-binary"]])
+def test_sdds6_fixed_width_input_converts_exactly(tmp_path, route):
+  """F-040: a fixed-width SDDS6 input written back as ASCII (directly or via binary) keeps its values."""
+  source, middle, output = tmp_path / "fixed.sdds", tmp_path / "middle.sdds", tmp_path / "out.sdds"
+  source.write_text("SDDS6\n&parameter name=state, type=enum, enum_values=\"0:OFF,10:ON\", fixed_value=10 &end\n"
+                    "&column name=x, type=double, field_length=10 &end\n"
+                    "&column name=n, type=long, field_length=4 &end\n"
+                    "&data mode=ascii &end\n2\n  123456.0  12\n      -2.5-345\n", encoding="utf8")
+  expected = ["1.234560000000000e+05 12", "-2.500000000000000e+00 -345"]
+  assert lines(source, "-columns=x,n") == expected
+  run("sddsconvert", source, middle, *route)
+  run("sddsconvert", middle, output, "-ascii")
+  assert lines(output, "-columns=x,n") == expected
+  assert "field_length" not in output.read_text(encoding="utf8").split("&data")[0]
+  run("sddscheck", output)
+
+
 @pytest.mark.parametrize("mode,pages", [("-append", 2), ("-append=merge", 1)])
 def test_append_keeps_byte_order_of_non_native_file(tmp_path, mode, pages):
   """F-005: pages appended to a non-native SDDS1 file must use that file's byte order."""

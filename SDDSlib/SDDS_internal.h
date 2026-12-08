@@ -56,10 +56,12 @@
 
 void SDDS_FreeUnownedEnums(SDDS_DATASET *dataset);
 void SDDS_InvalidateRpnColumnArray(COLUMN_DEFINITION *definition);
+void SDDS_ReleaseArrayDefinition(SDDS_ARRAY *array, ARRAY_DEFINITION *layoutDefinition);
 int32_t SDDS_ScanFixedValue(const char *text, int32_t type, void *data);
 int32_t SDDS_VerifyStringFormat(const char *format);
 int32_t SDDS_ValidateEnumLayout(SDDS_DATASET *dataset);
 int32_t SDDS_ValidateEnumReadPage(SDDS_DATASET *dataset);
+int32_t SDDS_ValidateEnumDataAt(const SDDS_ENUM_DEFINITION *definition, const int32_t *codes, int64_t count, int64_t firstIndex);
 int32_t SDDS_ValidateFixedEnumValue(const SDDS_ENUM_DEFINITION *definition, const char *text);
 int32_t SDDS_ParseEnumCode(const char *text, int32_t *code);
 int32_t SDDS_LegacyFieldNeedsQuotes(const char *value);
@@ -75,6 +77,7 @@ int32_t SDDS_MPI_BroadcastLayout6(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_BroadcastEnums(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_CheckEnumLayout(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_ValidateEnumPage(SDDS_DATASET *dataset);
+int32_t SDDS_MPI_CheckEnumPage(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_ValidateEnumReadPage(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_BroadcastTitleData(SDDS_DATASET *dataset);
 int32_t SDDS_MPI_BroadcastStrings(MPI_DATASET *MPI_dataset, char **strings, int64_t count, uint64_t *lengths);

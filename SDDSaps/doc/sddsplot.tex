@@ -386,18 +386,22 @@ qualifiers specify the number of subdivisions of the major tick intervals; the d
 qualifiers specify the line type to use for subticks or subgrid lines.  The {\tt fraction} qualifiers specify
 the size of the subticks as a fraction of the plotting region; the default is 0.01. {\em xNoLogLabel} and {\em yNoLogLabel} specify whether plot subtick labels for log scale axis, they are only valid if the axis uses log scale.
 
-  \item {\tt -yScalesGroup=\{ID={\em string} | fileIndex | nameIndex | nameString | page | request | tag | subpage | iNameString\}} --- 
+  \item {\tt -yScalesGroup=\{ID={\em string} | fileIndex | fileString | nameIndex | nameString | page | request | units\}[,right[,offset={\em fraction}]]} ---
         Specifies multiple vertical scales.  The most common form is {\tt -yscalesGroup=namestring}, which
         uses a separate scale for every separately-named quantity.  Otherwise, one specifies a separate
-        scale for items from different files (by file index), with different name index, different page,
-        and so on.  The \verb|tag| is a quality of a dataset specified with the \verb|-tag| option.
-        \verb|iNameString| is the name string in inverse order (i.e., so that one compares namestrings
-        starting at the end rather than the beginning).  These qualifiers are shared with the
-        \verb|groupBy| and \verb|separate| options.
-        
-  \item {\tt -xScalesGroup} --- Identical to \verb|yScalesGroup| but for x axis scales.
+        scale for items from different files (by file index or file name), with different name index,
+        different page, different plot request, or different units, or one gives an explicit {\tt ID}
+        that is shared by all plot requests that should use the same scale.  Exactly one of these grouping
+        qualifiers must be given.  The {\tt right} qualifier draws the scale on the right-hand side of the
+        plot.  The {\tt offset} qualifier, which is allowed only with {\tt right}, moves that scale outward
+        by the given fraction of the width of the plot region.
 
-  \item {\tt alignZero[=\{xcenter|xfactor|pPin={\em value}\}][,\{ycenter|yfactor|qPin={\em value}\}]} ---
+  \item {\tt -xScalesGroup=\{ID={\em string} | fileIndex | fileString | nameIndex | nameString | page | request | units\}[,top[,offset={\em fraction}]]} ---
+        Identical to \verb|yScalesGroup| but for x axis scales.  The {\tt top} qualifier draws the scale
+        at the top of the plot, and {\tt offset} (allowed only with {\tt top}) moves it upward by the given
+        fraction of the height of the plot region.
+
+  \item {\tt -alignZero[=\{xcenter|xfactor|pPin={\em value}\}][,\{ycenter|yfactor|qPin={\em value}\}]} ---
   This option is provides a facility for lining up zeros on plots with multiple axes.  You must give
 at least one of the qualifiers.  The {\tt xfactor} and {\tt yfactor} qualifiers request multiplication
 of the upper and lower limits for each scale by the smallest factors that will line up the zeros.
@@ -459,6 +463,13 @@ sizes up and down.  The previous nominal value for {\em fraction} was 0.03, whic
 point for scaling.  Hence, if you specify 0.06, the character sizes would be doubled.  
   \item {\tt -noLabels}---Specifies that no labels (i.e., x and y dimension labels, title, and topline label) will be
 made.  
+  \item {\tt -fixfontsize[=[all={\em value}][,legend={\em value}][,\{x|y\}label={\em value}][,\{x|y\}ticks={\em value}]}
+{\tt [,title={\em value}][,topline={\em value}][,intensityBar={\em value}]]}---Disables automatic font scaling and
+sets the font sizes explicitly, as character widths in units of the width of the plot window.  With no qualifiers,
+{\tt all=.02} is used.  {\tt all} sets a common size; {\tt legend}, {\tt xlabel}, {\tt ylabel}, {\tt xticks},
+{\tt yticks}, {\tt title}, and {\tt topline} set the sizes of individual labels and override {\tt all}.
+{\tt intensityBar} sets the size of the labels of the color bar; if it is not given, the {\tt legend} size is used
+when one is given.  The setting applies to all plot requests.
 
   \item {\tt -string=\{@{\em parameterName} | {\em string}\},\{x|p\}Coordinate={\em value}}
 {\tt \{y|q\}Coordinate={\em value}[,scale={\em factor}][,angle={\em degrees}]}
@@ -704,9 +715,9 @@ changes as the data sets are accessed in sorted order.  Most commonly, one uses 
 criterion}} {\tt -separate={\em criterion}}.  For example, one might want to group by filename and
 separate by filename.
  
-  \item {\tt -split=\{pages[,interval={\em integer}] | parameterChange={\em name}[,width={\em
-value}][,offset={\em value}] | columnBin={\em name},width={\em name}[,start={\em
-value}][,completely]\}}---As discussed in the introductory sections, when \verb|sddsplot| reads data
+  \item {\tt -split=\{pages[,interval={\em integer}] | parameterChange={\em name},width={\em
+value}[,start={\em value}] | columnBin={\em name}[,width={\em value}][,start={\em
+value}][,completely]\}[,nocolorbar][,reverseOrder]}---As discussed in the introductory sections, when \verb|sddsplot| reads data
 for one dataname group from a file, it normally concatenates data from successive pages to form a
 single internal data set.  This would mean, for example, that all of the data from the file would be
 displayed with the same linetype or symbol.  The {\tt -split} switch overrides this behavior,
@@ -719,11 +730,11 @@ separate plot panels, but allows this and other possibilities.  (To separate pag
 panels, one uses {\tt -separate=pages}, as discussed above.)
 
 One can also page-split based on the value of a parameter, using {\tt -split=parameterChange}.  This
-directs that a new internal data set will be started wheneven the named parameter changes.  For
-numeric parameters, the {\tt width} and {\tt start} qualifiers may be used.  If {\tt width} is
-specified, the change must exceed the given value before a split occurs.  If {\tt start} is
-specified, the reference value for changes is set to the given value; otherwise, the first parameter
-value is used.  (For example, one might wish to split when a parameter changed by 5 units referenced
+directs that a new internal data set will be started when the value of the named parameter moves into a
+new interval.  The parameter must be numeric; string and enum parameters are rejected.  The {\tt width}
+qualifier is required and must be nonzero; it gives the width of the intervals.  If {\tt start} is
+specified, the intervals begin at the given value; otherwise, they begin at the smallest parameter
+value.  (For example, one might wish to split when a parameter changed by 5 units referenced
 from 2.5 units, giving boundaries of 7.5, 12.5, etc.; this would be obtained with {\tt
 width=5,start=2.5}.)
 
@@ -734,7 +745,16 @@ numeric column.  (It is appropriate only for plotting column data.)  {\tt column
 file with many pages of time-series data.  One might want to plot each page separately, but within
 each page one might want to color-code the points according to some value in the table (e.g., a valid-data
 indicator). This would be accomplished using {\tt -split=pages,columnBin={\em name},width={\em value}} {\tt
--separate=pages} {\tt -graph=dot,vary,eachPage}.
+-separate=pages} {\tt -graph=dot,vary,eachPage}.  For {\tt columnBin}, {\tt width} is optional; if it is
+omitted, the range of the data is divided into 100 bins.  The {\tt completely} qualifier makes each bin a
+fully separate data set: {\tt -separate} and {\tt -stagger} no longer keep bins from the same page together,
+and the offset modes of {\tt -mode} use the first and last points of the bin rather than those of the original
+data.
+
+When {\tt parameterChange} or {\tt columnBin} splitting is combined with user-defined colors, a color bar
+showing the bin values is drawn; the {\tt nocolorbar} qualifier suppresses it.  The {\tt reverseOrder}
+qualifier reverses the order of the data sets produced by {\tt parameterChange} or {\tt columnBin}
+splitting.
 
   \item {\tt -omniPresent}---Specifies that the data sets from the current request will appear on all
 plot panels.

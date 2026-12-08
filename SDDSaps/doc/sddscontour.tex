@@ -3,9 +3,9 @@
   \verb|sddscontour| makes contour and color-map plots from an SDDS data set column, array data, or from a \verb|rpn| expression
   in terms of the values in the columns of a data set. It supports FFT interpolation and filtering and also provides
   \verb|-columnmatch| and waterfall modes for plotting multiple columns or pages. With the \verb|-3d| option, it
-  can display the data as an interactive three-dimensional surface or bar plot that can be rotated with the mouse.
-  If the data set contains more than one data page, data from successive pages is plotted on separate pages. This mode
-  requires the Qt device.
+  can display the data as an interactive three-dimensional surface or bar plot that can be rotated with the mouse; this
+  mode requires the Qt device. If the data set contains more than one data page, data from successive pages is plotted
+  on separate pages.
 
   \item \textbf{examples:}
     Generate a two-dimensional color-shaded map of the function ${\rm sin(4\pi (x^2 + y^2))}$ on the region x:[-1, 1] and y:[-1, 1]:
@@ -156,7 +156,10 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
         appearance of the lines; by default the lines are black and use the global \verb|-thickness| value.
         \verb|label| places the level value next to each line, equivalent to \verb|-labelcontours=1|.
         \verb|format| gives the {\tt printf}-style format used for those labels, which must contain a single
-        \verb|e|, \verb|f|, or \verb|g| conversion; by default a format is chosen from the level spacing.
+        \verb|e|, \verb|f|, \verb|g|, \verb|E|, or \verb|G| conversion for a double: optional flags, width,
+        and precision, in that order, then an optional \verb|l|; the \verb|L|, \verb|ll|, and \verb|h| length
+        modifiers are rejected.  By default a format is chosen from the level spacing or, when there is only one
+        level, from the range of the data.  A single contour level is labeled like any other.
         \item \verb|labelcontours| --- Specifies that every {\em interval}$^{th}$ contour line, starting with
         the {\em offset}$^{th}$ line, should be labeled with the contour value.
         \item \verb|levellist| --- Gives an explicit comma-separated list of contour levels to use, in place
@@ -197,7 +200,8 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
 [-title={\em string|@<parameter-name>|filename[,edit=<string>]}]
 [-topline={\em string|@<parameter-name>|filename[,edit=<string>][,format=<string>]}]
 [-toptitle] [-nolabels] [-noscales] [-noborder] [-datestamp]
-[-fixfontsize[=all=.02][,legend=.015][,<x|y>xlabel=<value>][,<x|y>ticks=<value>][,title=<value>][,topline=<value>]]
+[-fixfontsize[=all=.02][,legend=.015][,<x|y>xlabel=<value>][,<x|y>ticks=<value>][,title=<value>][,topline=<value>]
+     [,intensityBar=<value>]]
 }\end{flushleft}
         \begin{itemize}
         \item \verb|xlabel|, \verb|ylabel|, \verb|title|, \verb|topline| --- These specify strings to be placed
@@ -212,7 +216,11 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
         \item \verb|noscales| --- Requests omission of the numeric scales.
         \item \verb|noborder| --- Requests omission of the border around the data.  Implies \verb|-noscales|.
         \item \verb|datestamp| --- Requests that the date and time be placed on the plot.
-        \item \verb|fixfontsize| --- Disables automatic font scaling and sets the font sizes explicitly.
+        \item \verb|fixfontsize| --- Disables automatic font scaling and sets the font sizes explicitly, as character
+                widths in units of the width of the plot window.  With no qualifiers, \verb|all=.02| is used.  \verb|all|
+                sets a common size; \verb|legend|, \verb|xlabel|, \verb|ylabel|, \verb|xticks|, \verb|yticks|,
+                \verb|title|, and \verb|topline| set the sizes of individual labels.  \verb|intensityBar| sets the size of
+                the labels of the color bar; if it is not given, the \verb|legend| size is used when one is given.
         \end{itemize}
     \item Plot tick labeling (only valid for -columnmatch plots):
 \begin{flushleft}{\tt
@@ -287,7 +295,7 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
         \end{itemize}
     \item Miscellaneous plot control:
 \begin{flushleft}{\tt
-[-scales={\em xl},{\em xh},{\em yl},{\em yh}]
+[-scales={\em xl},{\em xh},{\em yl},{\em yh}] [-pspace={\em plo},{\em phi},{\em qlo},{\em qhi}]
 [-swapxy] [-yflip] [-equalaspect[={-1,1}]]
 [-layout={\em nx},{\em ny}] [-ticksettings=xtime|ytime]
 [-nocolorbar] [-thickness={\em integer}] [-fillscreen]
@@ -301,6 +309,10 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
 }\end{flushleft}
         \begin{itemize}
         \item \verb|scales| --- Specifies the extent of the plot region.
+        \item \verb|pspace| --- Specifies the position of the plot region in the window, in normalized coordinates from 0
+          to 1: {\em plo} and {\em phi} are the left and right edges and {\em qlo} and {\em qhi} the bottom and top
+          edges, with {\em plo}$<${\em phi} and {\em qlo}$<${\em qhi}.  With \verb|-layout|, the values are taken
+          within each panel.  This overrides the default plot region and \verb|-fillscreen|.
         \item \verb|swapxy| --- Requests that the horizontal and vertical coordinates be interchanged.
         \item \verb|yflip| --- Reverses the vertical direction of the plot.
         \item \verb|equalaspect| --- Requests plotting with an aspect ratio of 1.  If the '1' qualifier

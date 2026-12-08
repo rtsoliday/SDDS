@@ -91,6 +91,22 @@ int32_t SDDS_EnumDefinitionsEqual(const SDDS_ENUM_DEFINITION *a, const SDDS_ENUM
 
 /** @brief Validate all codes, including caller-modified raw data. */
 int32_t SDDS_ValidateEnumData(const SDDS_ENUM_DEFINITION *definition, const int32_t *codes, int64_t count) {
+  return SDDS_ValidateEnumDataAt(definition, codes, count, 0);
+}
+
+/**
+ * @brief Validate codes that start at value @p firstIndex of a larger sequence.
+ *
+ * Callers that check one row or one block at a time pass the position of the
+ * first code, so the error names the row (or element) that holds the bad code.
+ *
+ * @param definition The enum dictionary.
+ * @param codes The codes to check.
+ * @param count The number of codes.
+ * @param firstIndex The index of codes[0] in the page column, array or value list.
+ * @return 1 if every code is mapped; 0 with an error message otherwise.
+ */
+int32_t SDDS_ValidateEnumDataAt(const SDDS_ENUM_DEFINITION *definition, const int32_t *codes, int64_t count, int64_t firstIndex) {
   int64_t i;
   if (!definition || count < 0 || (count && !codes)) {
     SDDS_SetError("Missing enum dictionary or data");
@@ -99,7 +115,7 @@ int32_t SDDS_ValidateEnumData(const SDDS_ENUM_DEFINITION *definition, const int3
   for (i = 0; i < count; i++)
     if (!sddsEnumLabel(definition, codes[i])) {
       char error[128];
-      snprintf(error, sizeof(error), "Unmapped enum code %" PRId32 " at value %" PRId64, codes[i], i);
+      snprintf(error, sizeof(error), "Unmapped enum code %" PRId32 " at value %" PRId64, codes[i], firstIndex + i);
       SDDS_SetError(error);
       return 0;
     }
@@ -276,7 +292,7 @@ static int32_t validateEnumPage(SDDS_DATASET *dataset, int32_t inputPage) {
       if (!SDDS_ValidateEnumData(l->column_definition[i].enum_definition, codes, 0)) goto column;
       for (row = 0; row < dataset->n_rows; row++)
         if (dataset->row_flag[row] &&
-            !SDDS_ValidateEnumData(l->column_definition[i].enum_definition, codes ? codes + row : NULL, 1)) goto column;
+            !SDDS_ValidateEnumDataAt(l->column_definition[i].enum_definition, codes ? codes + row : NULL, 1, row)) goto column;
     }
   }
   for (i = 0; i < l->n_parameters; i++) {
@@ -456,7 +472,11 @@ char *SDDS6_CreateNamelist(const char *command, const void *data, SDDS_FIELD_INF
       if (!escaped) goto done;
       value = escaped;
     } else {
-      int32_t code = fields[i].type == SDDS_SHORT ? *(const short *)((const char *)data + fields[i].offset) :
+      int32_t code;
+      /* Like the legacy writer, omit field_length.  No writer produces fixed-width fields, so
+         declaring one would make readers split the free-format ASCII data at that width. */
+      if (!strcmp(fields[i].name, "field_length")) continue;
+      code = fields[i].type == SDDS_SHORT ? *(const short *)((const char *)data + fields[i].offset) :
         *(const int32_t *)((const char *)data + fields[i].offset);
       if (fields[i].enumPair) {
         SDDS_ENUM_PAIR *pair = fields[i].enumPair;
@@ -653,7 +673,7 @@ static size_t legacyNamelistFieldLength(const char *name, const char *value) {
   const char *s;
   if (!value) return 0;
   if (!*value) return strlen(name) + 5;
-  for (s = value; *s; s++) if (*s == '"') quotes++;
+  for (s = value; *s; s++) if (*s == '"' && (s == value || s[-1] != '\\')) quotes++;
   length = strlen(name) + 1 + strlen(value) + quotes + 2;
   return SDDS_LegacyFieldNeedsQuotes(value) ? length + 2 : length;
 }

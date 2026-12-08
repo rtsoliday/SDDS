@@ -712,9 +712,20 @@ int main(int argc, char **argv) {
               outputColumnName = makeIndexNames(Root, outputColumns, digits);
             }
           } else {
-            /*get the actutaor name from multiply matrix */
-            if (multiStringCol || newColumnNamesColumn) {
-              if (!(actuatorName = getNameColumn(&multiplyPage, multiStringCol ? multiStringCol : newColumnNamesColumn)))
+            /* Row labels come from the multiply file's first string column, else from its
+               -newColumnNames column.  Without either, the label column is left blank (as in 5.12). */
+            char *labelColumn = multiStringCol;
+            if (!labelColumn && newColumnNamesColumn) {
+              int32_t labelIndex = SDDS_GetColumnIndex(&multiplyPage, newColumnNamesColumn);
+              int32_t labelType = labelIndex >= 0 ? SDDS_GetColumnType(&multiplyPage, labelIndex) : 0;
+              if (labelType == SDDS_STRING || labelType == SDDS_ENUM)
+                labelColumn = newColumnNamesColumn;
+              else if (!noWarnings)
+                fprintf(stderr, "Warning (sddspseudoinverse): the multiply matrix file has no string column and no string or enum column %s, so the %s column of the output is blank.\n",
+                        newColumnNamesColumn, newColumnNamesColumn);
+            }
+            if (labelColumn) {
+              if (!(actuatorName = getNameColumn(&multiplyPage, labelColumn)))
                 SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
               actuators = multiplyRows;
             }
@@ -1885,10 +1896,20 @@ int main(int argc, char **argv) {
       m_free(RInvt);
       RInvt = (MAT *)NULL;
     } else {
-      if (strColIndex >= 0)
-        if (SDDS_SetColumn(&outputPage, SDDS_SET_BY_INDEX | SDDS_PASS_BY_REFERENCE,
-                           actuatorName, Product->m, strColIndex))
+      if (strColIndex >= 0) {
+        /* Without row labels from the multiply file the label column is blank. */
+        char **labels = actuatorName;
+        if (!labels) {
+          labels = tmalloc(sizeof(*labels) * Product->m);
+          for (i = 0; i < Product->m; i++)
+            labels[i] = "";
+        }
+        if (!SDDS_SetColumn(&outputPage, SDDS_SET_BY_INDEX | SDDS_PASS_BY_REFERENCE,
+                            labels, Product->m, strColIndex))
           SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+        if (labels != actuatorName)
+          free(labels);
+      }
       for (i = 0; i < Product->n; i++)
         if (!SDDS_SetColumn(&outputPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_REFERENCE,
                             Product->me[i], Product->m, outputColumnName[i]))

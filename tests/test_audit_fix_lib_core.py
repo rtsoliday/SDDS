@@ -174,14 +174,21 @@ def test_enum_labels_are_quoted_like_strings_and_codes_never(tmp_path):
   assert '"' not in printout and "two words" in printout
 
 
-def test_array_to_column_keeps_field_length_in_sdds6(tmp_path):
+def test_array_to_column_with_field_length_reads_back_in_sdds6(tmp_path):
+  """A fixed-width array read from SDDS6 ASCII converts to a column that reads back exactly.
+
+  Writers produce free-format data, so the output must not declare a field length (F-040);
+  declaring the input's field_length=7 made readers misread the column.
+  """
   source = write(tmp_path / "array.sdds",
                  "SDDS6\n&array name=a, type=double, field_length=7 &end\n"
                  f"&parameter name=state, type=enum, enum_values=\"{MAPPING}\", fixed_value=10 &end\n"
-                 "&data mode=ascii &end\n2\n1.5 2.5\n0\n")
+                 "&data mode=ascii &end\n2\n    1.5 123456.\n0\n")
+  assert run("sdds2stream", source, "-array=a").stdout.split() == ["1.500000000000000e+00", "1.234560000000000e+05"]
   output = tmp_path / "columns.sdds"
-  run("sddsarray2column", source, output, "-convert=a")
-  assert "field_length=7" in output.read_text(encoding="utf8").split("&data")[0].split("&column")[1]
+  run("sddsarray2column", source, output, "-convert=a", "-ascii")
+  assert "field_length" not in output.read_text(encoding="utf8").split("&data")[0]
+  assert stream(output, "-column=a") == ["1.500000000000000e+00", "1.234560000000000e+05"]
 
 
 def test_unscaled_64_bit_integers_print_exactly(tmp_path):

@@ -22,8 +22,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -320,6 +322,249 @@ void includeMatrix(const std::filesystem::path &directory) {
   assert(SDDS_Terminate(&dataset));
 }
 
+/** @brief Reads a whole file as text. @param path Input path. @return File contents. */
+std::string fileText(const std::filesystem::path &path) {
+  std::ifstream input(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+/** @brief Writes text to a file. @param path Output path. @param text File contents. */
+void writeText(const std::filesystem::path &path, const std::string &text) {
+  std::ofstream output(path, std::ios::binary);
+  output << text;
+  assert(output.good());
+}
+
+/**
+ * @brief Checks that C++ reads quoted SDDS1-5 metadata the C library accepts (F-034).
+ *
+ * The C library keeps SDDS1-5 namelist text verbatim and ends a quoted value only
+ * at a quote not preceded by a backslash. Its writer leaves an already escaped
+ * quote as it is, so a C copy of a description holding \" keeps the source text,
+ * and C++ reads the copy as it reads the source. Older C writers escaped such a
+ * quote again, writing \\", which C reads but the C++ reader rejected; C++ must
+ * still read those files. A C++-written value that ends with a backslash must
+ * still read back.
+ *
+ * @param directory Artifact directory.
+ */
+void legacyQuotedMetadata(const std::filesystem::path &directory) {
+  const auto source = directory / "quoted-metadata.sdds";
+  writeText(source, "SDDS1\n"
+                    "&description text=\"say \\\"hi\\\" now\", contents=\"c\" &end\n"
+                    "&parameter name=p, type=double, description=\"a \\\"quoted\\\" value\" &end\n"
+                    "&column name=x, type=double, units=\"in \\\"\" &end\n"
+                    "&data mode=ascii &end\n"
+                    "1.5\n2\n1\n2\n");
+  const auto copy = directory / "quoted-metadata-copy.sdds";
+  SDDS_DATASET input{};
+  SDDS_DATASET output{};
+  auto inputName = mutablePath(source);
+  auto outputName = mutablePath(copy);
+  assert(SDDS_InitializeInput(&input, inputName.data()));
+  assert(std::string(input.layout.description) == "say \\\"hi\\\" now");
+  assert(SDDS_InitializeCopy(&output, &input, outputName.data(), const_cast<char *>("w")));
+  output.layout.data_mode.mode = SDDS_BINARY;
+  assert(SDDS_WriteLayout(&output));
+  while (SDDS_ReadPage(&input) > 0) {
+    assert(SDDS_CopyPage(&output, &input));
+    assert(SDDS_WritePage(&output));
+  }
+  assert(SDDS_Terminate(&input));
+  assert(SDDS_Terminate(&output));
+  assert(fileText(copy).find("say \\\"hi\\\" now") != std::string::npos);
+  assert(fileText(copy).find("\\\\\"") == std::string::npos);
+
+  // C++ unescapes \" in SDDS1-5 metadata, in the copy as in the source.
+  for (const auto &path : {source, copy}) {
+    auto reader = sdds::Reader::open(path);
+    const auto &layout = reader.layout();
+    assert(layout.description == std::optional<std::string>("say \"hi\" now"));
+    assert(layout.contents == std::optional<std::string>("c"));
+    assert(layout.parameters.at(0).description == std::optional<std::string>("a \"quoted\" value"));
+    assert(layout.columns.at(0).units == std::optional<std::string>("in \""));
+    auto page = reader.next();
+    assert(page && page->parameterAs<double>("p") == 1.5);
+    assert((page->columnAs<double>("x") == std::vector<double>{1.0, 2.0}));
+    reader.close();
+  }
+
+  // The output of older C writers, which escaped \" again as \\".
+  const auto older = directory / "quoted-metadata-older.sdds";
+  writeText(older, "SDDS1\n&description text=\"say \\\\\"hi\\\\\" now\", contents=\"c\" &end\n&parameter name=p, type=double, description=\"a \\\\\"quoted\\\\\" value\" &end\n&column name=x, type=double, units=\"in \\\\\"\" &end\n&data mode=ascii &end\n1.5\n2\n1\n2\n");
+  auto reader = sdds::Reader::open(older);
+  const auto &layout = reader.layout();
+  assert(layout.description == std::optional<std::string>("say \\\"hi\\\" now"));
+  assert(layout.contents == std::optional<std::string>("c"));
+  assert(layout.parameters.at(0).description ==
+         std::optional<std::string>("a \\\"quoted\\\" value"));
+  assert(layout.columns.at(0).units == std::optional<std::string>("in \\\""));
+  auto page = reader.next();
+  assert(page && page->parameterAs<double>("p") == 1.5);
+  assert((page->columnAs<double>("x") == std::vector<double>{1.0, 2.0}));
+  reader.close();
+
+  const auto trailing = directory / "trailing-backslash.sdds";
+  sdds::LayoutBuilder builder;
+  builder.setDescription(std::string("ends in \\"), std::string("c"))
+      .addParameter({{"p", {}, std::string("dir\\"), std::string("say \"hi\\\""), {},
+                      sdds::Type::Double}, {}})
+      .addColumn({{"x", {}, std::string("a\\"), {}, {}, sdds::Type::Double}, 0});
+  auto writer = sdds::Writer::create(trailing, builder.build());
+  writer.beginPage(1);
+  writer.setParameter("p", 2.5);
+  writer.setColumn("x", std::vector<double>{3.0});
+  writer.commitPage();
+  writer.close();
+  reader = sdds::Reader::open(trailing);
+  assert(reader.layout().version == 1);
+  assert(reader.layout().description == std::optional<std::string>("ends in \\"));
+  assert(reader.layout().contents == std::optional<std::string>("c"));
+  assert(reader.layout().parameters.at(0).units == std::optional<std::string>("dir\\"));
+  assert(reader.layout().parameters.at(0).description ==
+         std::optional<std::string>("say \"hi\\\""));
+  assert(reader.layout().columns.at(0).units == std::optional<std::string>("a\\"));
+  page = reader.next();
+  assert(page && page->parameterAs<double>("p") == 2.5);
+  reader.close();
+}
+
+/** @brief Reads one long value with the C library. @param dataset Open dataset. @param name Parameter name. @return Value. */
+std::int32_t cLongParameter(SDDS_DATASET *dataset, const char *name) {
+  std::int32_t value = 0;
+  assert(SDDS_GetParameter(dataset, const_cast<char *>(name), &value));
+  return value;
+}
+
+/**
+ * @brief Checks that C reads C++ ASCII output whose definitions carry a field length (F-040).
+ *
+ * The C++ writer writes free-format data, so it must not declare the field length: a C
+ * reader would split the data at that width.  Covers SDDS1 and SDDS6 headers.
+ *
+ * @param directory Artifact directory.
+ */
+void fieldLengthNotDeclared(const std::filesystem::path &directory) {
+  for (const std::int32_t version : {1, 6}) {
+    sdds::DataOptions data;
+    data.mode = sdds::DataMode::Ascii;
+    sdds::LayoutBuilder builder;
+    builder.setDataOptions(data)
+        .addColumn({{"x", {}, {}, {}, {}, sdds::Type::Double}, 10})
+        .addColumn({{"s", {}, {}, {}, {}, sdds::Type::String}, 5});
+    const auto layout = builder.build();
+    const auto path = directory / ("field-length-" + std::to_string(version) + ".sdds");
+    sdds::WriterOptions options;
+    options.minimumVersion = version;
+    auto writer = sdds::Writer::create(path, layout, options);
+    sdds::Page page(std::make_shared<const sdds::Layout>(layout));
+    page.setColumn("x", std::vector<double>{123456.0, -2.5});
+    page.setColumn("s", std::vector<std::string>{"ab   ", "c d"});
+    writer.write(std::move(page));
+    writer.close();
+    assert(fileText(path).find("field_length") == std::string::npos);
+
+    SDDS_DATASET dataset{};
+    auto filename = mutablePath(path);
+    assert(SDDS_InitializeInput(&dataset, filename.data()));
+    assert(dataset.layout.version == version);
+    assert(SDDS_ReadPage(&dataset) == 1);
+    assert(SDDS_CountRowsOfInterest(&dataset) == 2);
+    auto *x = static_cast<double *>(SDDS_GetColumn(&dataset, const_cast<char *>("x")));
+    assert(x && x[0] == 123456.0 && x[1] == -2.5);
+    SDDS_Free(x);
+    char **strings = SDDS_GetColumnInString(&dataset, const_cast<char *>("s"));
+    assert(strings && std::string(strings[0]) == "ab   " && std::string(strings[1]) == "c d");
+    SDDS_FreeStringArray(strings, 2);
+    SDDS_Free(strings);
+    assert(SDDS_Terminate(&dataset));
+  }
+}
+
+/**
+ * @brief Checks that C++ accepts integers with a leading '+', as C sscanf does (F-034).
+ *
+ * Covers fixed values, parameter, array, and column tokens, array dimensions, row
+ * counts, and SDDS1-5 namelist integers. Enum codes keep the stricter grammar
+ * that both libraries share, so "+10" is still rejected there.
+ *
+ * @param directory Artifact directory.
+ */
+void plusSignedIntegers(const std::filesystem::path &directory) {
+  const auto legacy = directory / "plus-signed-v5.sdds";
+  writeText(legacy, "SDDS5\n"
+                    "&parameter name=g, type=long, fixed_value=\"+7\" &end\n"
+                    "&parameter name=s, type=short &end\n"
+                    "&array name=a, type=long64, dimensions=+1 &end\n"
+                    "&column name=l, type=long &end\n"
+                    "&column name=u, type=ulong64 &end\n"
+                    "&column name=us, type=ushort &end\n"
+                    "&data mode=ascii, lines_per_row=+1 &end\n"
+                    "+3\n"
+                    "+2          ! 1-dimensional array a:\n"
+                    "+5 -6\n"
+                    "+2\n"
+                    "+1 +8 +9\n"
+                    "-2 +10 +11\n");
+  const auto modern = directory / "plus-signed-v6.sdds";
+  writeText(modern, "SDDS6\n"
+                    "&parameter name=g, type=long, fixed_value=\"+7\" &end\n"
+                    "&column name=l, type=long &end\n"
+                    "&column name=e, type=enum, enum_values=\"0:A,10:B\" &end\n"
+                    "&data mode=ascii &end\n"
+                    "+2\n"
+                    "+1 10\n"
+                    "-2 0\n");
+  for (const auto &path : {legacy, modern}) {
+    SDDS_DATASET dataset{};
+    auto filename = mutablePath(path);
+    assert(SDDS_InitializeInput(&dataset, filename.data()));
+    assert(SDDS_ReadPage(&dataset) == 1);
+    assert(SDDS_RowCount(&dataset) == 2);
+    assert(cLongParameter(&dataset, "g") == 7);
+    assert(SDDS_Terminate(&dataset));
+  }
+
+  auto reader = sdds::Reader::open(legacy);
+  assert(reader.layout().arrays.at(0).dimensions == 1);
+  auto page = reader.next();
+  assert(page && page->parameterAs<std::int32_t>("g") == 7);
+  assert(page->parameterAs<std::int16_t>("s") == 3);
+  assert(page->array("a").dimensions == std::vector<std::int32_t>{2});
+  assert((std::get<std::vector<std::int64_t>>(page->array("a").values) ==
+          std::vector<std::int64_t>{5, -6}));
+  assert((page->columnAs<std::int32_t>("l") == std::vector<std::int32_t>{1, -2}));
+  assert((page->columnAs<std::uint64_t>("u") == std::vector<std::uint64_t>{8, 10}));
+  assert((page->columnAs<std::uint16_t>("us") == std::vector<std::uint16_t>{9, 11}));
+  reader.close();
+  reader = sdds::Reader::open(modern);
+  page = reader.next();
+  assert(page && page->parameterAs<std::int32_t>("g") == 7);
+  assert((page->columnAs<std::int32_t>("l") == std::vector<std::int32_t>{1, -2}));
+  reader.close();
+
+  const auto enumCode = directory / "plus-signed-enum.sdds";
+  writeText(enumCode, "SDDS6\n"
+                      "&column name=e, type=enum, enum_values=\"0:A,10:B\" &end\n"
+                      "&data mode=ascii &end\n"
+                      "1\n"
+                      "+10\n");
+  SDDS_DATASET dataset{};
+  auto filename = mutablePath(enumCode);
+  assert(SDDS_InitializeInput(&dataset, filename.data()));
+  assert(SDDS_ReadPage(&dataset) != 1);
+  SDDS_ClearErrors();
+  assert(SDDS_Terminate(&dataset));
+  bool threw = false;
+  try {
+    reader = sdds::Reader::open(enumCode);
+    (void)reader.next();
+  } catch (const sdds::FormatError &) {
+    threw = true;
+  }
+  assert(threw);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -365,5 +610,8 @@ int main(int argc, char **argv) {
   versionMatrix(directory);
   rowCountMatrix(directory);
   includeMatrix(directory);
+  legacyQuotedMetadata(directory);
+  plusSignedIntegers(directory);
+  fieldLengthNotDeclared(directory);
   return 0;
 }

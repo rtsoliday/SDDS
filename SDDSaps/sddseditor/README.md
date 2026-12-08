@@ -16,8 +16,8 @@ make -C SDDSaps/sddseditor QT_MAJOR=6
 The selected Qt installation must be visible to `pkg-config`, including its
 Widgets and PrintSupport packages. Set `PKG_CONFIG_PATH` for installations
 outside the default search path, and `MOC` if the matching generator is outside
-the standard locations. The default preference is Qt 6 on Linux and Qt 5 on
-macOS, with the other version used when it is the only installed version.
+the standard locations. On both Linux and macOS the build uses Qt 6 when
+`pkg-config` finds it and falls back to Qt 5, which must be 5.15 or later.
 Qt 6 builds enable C++17. Changing Qt installations rebuilds the editor's
 objects and generated header automatically.
 
@@ -476,7 +476,8 @@ Plot shows an enum column's labels as categories; enum arrays cannot be plotted.
 
 To change a mapping, edit **Enum mapping** in the element's **Attributes**: a
 comma-separated list of `code:label` pairs with unique codes and unique labels,
-where `\,`, `\:` and `\\` write a comma, colon or backslash in a label. Values
+where `\,`, `\:`, `\\` and `\"` write a comma, colon, backslash or double quote
+in a label, and `\n`, `\r` and `\t` write a newline, carriage return or tab. Values
 keep their labels, so `7:OFF,8:ON,9:FAULT` renumbers the states above without
 changing the data. A mapping that drops a label still used on any page is
 refused, and the message names the first value that uses it. A fixed value must

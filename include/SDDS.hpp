@@ -199,12 +199,12 @@ struct ParameterDefinition : FieldMetadata {
 
 /** @brief Definition of one row-varying column. */
 struct ColumnDefinition : FieldMetadata {
-  std::int32_t fieldLength = 0; /**< ASCII string field width, or zero. */
+  std::int32_t fieldLength = 0; /**< ASCII field width from the header that was read, or zero; never written. */
 };
 
 /** @brief Definition of one multidimensional page-level array. */
 struct ArrayDefinition : FieldMetadata {
-  std::int32_t fieldLength = 0;          /**< ASCII string field width, or zero. */
+  std::int32_t fieldLength = 0;          /**< ASCII field width from the header read, or zero; never written. */
   std::int32_t dimensions = 1;           /**< Required number of dimensions. */
   std::optional<std::string> groupName;  /**< Optional array grouping name. */
 };
@@ -900,7 +900,17 @@ class SDDSPP_API Reader {
   std::unique_ptr<Impl> impl_;
 };
 
-/** @brief Move-only streaming writer and updater for serial SDDS datasets. */
+/**
+ * @brief Move-only streaming writer and updater for serial SDDS datasets.
+ *
+ * A page rejected by validation writes nothing. A complete page passed to write()
+ * is then discarded, so a corrected page can be written next. An active page from
+ * beginPage() or appendToLastPage() stays active after commitPage(), updatePage(),
+ * or close() rejects it, so it can be corrected and committed again. If a page
+ * fails after its bytes began reaching the output, the output may end with a
+ * partial page: every later page operation then throws StateError, and close()
+ * releases the output and throws StateError.
+ */
 class SDDSPP_API Writer {
  public:
   /** @brief Creates or replaces a path-backed dataset. @param path Output path. @param layout Output layout. @param options Writer options. @return Open writer. */
@@ -931,9 +941,9 @@ class SDDSPP_API Writer {
   const Layout &layout() const;
   /** @brief Returns rows currently staged or present during an update. @return Row count. */
   std::int64_t rowsPresent() const noexcept;
-  /** @brief Writes a complete page by copying its values. @param page Page to write. */
+  /** @brief Writes a complete page by copying its values; a rejected page is discarded. @param page Page to write. */
   void write(const Page &page);
-  /** @brief Writes a complete page by moving its values. @param page Page to consume and write. */
+  /** @brief Writes a complete page by moving its values; a rejected page is discarded. @param page Page to consume and write. */
   void write(Page &&page);
   /** @brief Starts an incrementally populated page. @param expectedRows Expected final row count. */
   void beginPage(std::int64_t expectedRows);
@@ -943,7 +953,7 @@ class SDDSPP_API Writer {
   void setArray(std::string_view name, ArrayData value);
   /** @brief Sets or extends one column on the active page. @param name Column name. @param value Values to write. @param startRow First destination row. */
   void setColumn(std::string_view name, Values value, std::int64_t startRow = 0);
-  /** @brief Validates and writes the active page. */
+  /** @brief Validates and writes the active page; a rejected page stays active for correction. */
   void commitPage();
   /** @brief Publishes an updateable page row count and optionally flushes. @param flushRows Whether to flush row data immediately. */
   void updatePage(bool flushRows = false);
@@ -953,7 +963,7 @@ class SDDSPP_API Writer {
   void disconnect();
   /** @brief Reopens a disconnected output path after replacement checks. */
   void reconnect();
-  /** @brief Finalizes and closes the writer. */
+  /** @brief Writes any active page, then finalizes and closes the writer; if that page is rejected the writer stays open. */
   void close();
 
  private:

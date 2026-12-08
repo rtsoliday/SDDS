@@ -147,7 +147,10 @@ int32_t SDDS_PrintNamelistField(FILE *fp, char *name, char *value) {
       vPtr = value;
       bPtr = buffer;
       while (*vPtr) {
-        if (*vPtr == '"')
+        /* Legacy readers keep the backslash of \" in the value, so an already
+         * escaped quote is written as is; escaping it again would add a backslash
+         * on every read-write round trip. */
+        if (*vPtr == '"' && (vPtr == value || vPtr[-1] != '\\'))
           *bPtr++ = '\\';
         *bPtr++ = *vPtr++;
       }
@@ -191,7 +194,10 @@ int32_t SDDS_LZMAPrintNamelistField(struct lzmafile *lzmafp, char *name, char *v
       vPtr = value;
       bPtr = buffer;
       while (*vPtr) {
-        if (*vPtr == '"')
+        /* Legacy readers keep the backslash of \" in the value, so an already
+         * escaped quote is written as is; escaping it again would add a backslash
+         * on every read-write round trip. */
+        if (*vPtr == '"' && (vPtr == value || vPtr[-1] != '\\'))
           *bPtr++ = '\\';
         *bPtr++ = *vPtr++;
       }
@@ -236,7 +242,10 @@ int32_t SDDS_GZipPrintNamelistField(gzFile gzfp, char *name, char *value) {
       vPtr = value;
       bPtr = buffer;
       while (*vPtr) {
-        if (*vPtr == '"')
+        /* Legacy readers keep the backslash of \" in the value, so an already
+         * escaped quote is written as is; escaping it again would add a backslash
+         * on every read-write round trip. */
+        if (*vPtr == '"' && (vPtr == value || vPtr[-1] != '\\'))
           *bPtr++ = '\\';
         *bPtr++ = *vPtr++;
       }

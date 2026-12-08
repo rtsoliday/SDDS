@@ -211,9 +211,17 @@ typedef struct
   char *format;             /* printf format for those labels; NULL means choose one */
 } CONTOUR_SPEC;
 
-/* Accepts a printf format with a single conversion suitable for a double, so
-   that a user-supplied format can't be used to misinterpret the argument.
-*/
+/**
+ * @brief Check that a contour label format has exactly one conversion for a double.
+ *
+ * The level is passed to printf as a double, so a user-supplied format must not
+ * read the argument as another type.  Each conversion must be flags, width and
+ * precision in that order, then an optional l (which has no effect on e, f and g),
+ * then one of e, f, g, E or G.  L (long double), ll and h are rejected.
+ *
+ * @param format The printf format to check.
+ * @return 1 if the format is acceptable, 0 otherwise.
+ */
 static long validLabelFormat(char *format) {
   long conversions = 0;
   while (*format) {
@@ -223,13 +231,17 @@ static long validLabelFormat(char *format) {
       format++;
       continue;
       }
-    while (*format && !strchr("efgEG", *format)) {
-      if (!strchr("+- #0123456789.lL", *format))
-        return 0;
+    format += strspn(format, "+- #0");
+    format += strspn(format, "0123456789");
+    if (*format == '.') {
       format++;
+      format += strspn(format, "0123456789");
       }
-    if (!*format++)
+    if (*format == 'l')
+      format++;
+    if (!*format || !strchr("efgEG", *format))
       return 0;
+    format++;
     conversions++;
     }
   return conversions == 1;
@@ -250,8 +262,10 @@ static long contourLineQualifier(char *item, CONTOUR_SPEC *spec) {
   if (!(length = equals - item))
     return 0;
   if (strncmp(item, "format", length) == 0) {
-    if (!validLabelFormat(equals + 1))
+    if (!validLabelFormat(equals + 1)) {
+      fprintf(stderr, "Error (sddscontour): label format \"%s\" must contain exactly one %%e, %%f, %%g, %%E or %%G conversion for a double (flags, width, precision and l are allowed; L, ll and h are not)\n", equals + 1);
       return -1;
+      }
     spec->format = equals + 1;
     return 1;
     }

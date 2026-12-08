@@ -21,7 +21,7 @@
 \setlength{\textheight}{9 in}
 \begin{document}
 
-\title{User's Guide for SDDS Toolkit Version 5.0}
+\title{User's Guide for SDDS Toolkit Version 6.0}
 \author{M. Borland, L. Emery, H. Shang, R. Soliday\\Advanced Photon Source}
 \date{\today}
 \maketitle
@@ -31,9 +31,9 @@ powerful and expanding toolkit of generic programs. These
 programs are used for simulation postprocessing, graphics, data
 preparation, program interfacing, and experimental data analysis.
 
-This document describes Version 5.0 of the SDDS commandline toolkit.
+This document describes Version 6.0 of the SDDS commandline toolkit.
 Those wishing to write programs using SDDS should consult the {\em
-Application Programmer's Guide for SDDS Version 5}\cite{SDDS_AP5}.
+Application Programmer's Guide for SDDS Version 6}\cite{SDDS_AP5}.
 The first section of the present document is shared with this
 reference.
 
@@ -121,10 +121,22 @@ the data may not.
 
 Three types of entities may be present in each page: parameters,
 arrays, and columns.  Each of these may contain data of a single data
-type, with the choices being long and short integer, single and double
-precision floating point, single character, and character string.  The
-names, units, data types, and so forth of these entities are defined
-in the header.
+type, with the choices being signed and unsigned short, long, and 64-bit
+integers, single, double, and long double precision floating point,
+single character, character string, and enumerated (categorical)
+values.  The names, units, data types, and so forth of these entities
+are defined in the header.
+
+An enumerated value, of type {\tt enum}, is stored as an integer code,
+and the header gives the label for each code, for example
+\verb|0:OFF,10:ON,-1:FAULT|.  Each enum parameter, column, or array has
+its own list of labels.  The toolkit displays, matches, and sorts enum
+values by their labels, and programs that compute with numbers reject
+enums unless they are first converted with \progref{sddscast}.  Enums
+require SDDS protocol version 6 (SDDS6).  Files that contain no enums
+are still written with the older version numbers, so that programs built
+with earlier releases can read them; those programs cannot read SDDS6
+files.
 
 Parameters are scalar entities.  That is, each parameter defined in
 the header has a single value for each page.  Each such value may be a
@@ -208,7 +220,16 @@ the subject of the next section, are less important than what can be done with d
 \label{sect:header}
 
 The first line of a data set must be of the form ``SDDS{\em n}'', where {\em n} is the integer SDDS version number.
-This document describes version 1.
+This document describes version 1.  Later versions add the following:
+SDDS2 adds the unsigned integer types {\tt ushort} and {\tt ulong};
+SDDS3 adds column-major ordering of binary data; SDDS4 adds the
+{\tt longdouble} type; SDDS5 adds the 64-bit integer types {\tt long64}
+and {\tt ulong64}; and SDDS6 adds the {\tt enum} type and the
+{\tt enum\_values} field of the {\tt column}, {\tt parameter}, and
+{\tt array} commands, which gives the labels of the codes.  The programs
+write the lowest version that the data require.  The
+{\em Application Programmer's Guide for SDDS Version 6}\cite{SDDS_AP5}
+describes all versions.
 
 The SDDS header consists of a series of namelist-like constructs, called namelist commands.  These constructs
 differ from FORTRAN namelists in that the SDDS routines scan each construct, determine which it is, and use the
@@ -551,7 +572,7 @@ in the header.
 
 \bibitem{SDDS_AP5}
     M. Borland and R. Soliday, ``Application Programmer's Guide for SDDS Version
-5'', APS LS Note. Available \href{https://ops.aps.anl.gov/manuals/sdds/SDDS.html}{https://ops.aps.anl.gov/manuals/sdds/SDDS.html}
+6'', APS LS Note. Available \href{https://ops.aps.anl.gov/manuals/sdds/SDDS.html}{https://ops.aps.anl.gov/manuals/sdds/SDDS.html}
 
 \bibitem{elegant}
         M. Borland, ``User's Manual for {\tt elegant}'', 

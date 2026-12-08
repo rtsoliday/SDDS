@@ -3,6 +3,8 @@
     \verb|sddsquery| prints a summary of the SDDS header for a data set. It also prints bare lists of names of defined entities,
     suitable to use with shell scripts that need to detect the existence of entities in the data set. Finally, it will create an
     SDDS file containing information about what is in the header.
+    In the summary, the type of an enum element is shown as \verb|enum|, and its mapping is printed on the following line as
+    \verb|enum_values="..."|.
   \item \textbf{examples:}
     \begin{verbatim}
     sddsquery APS.twi
@@ -12,10 +14,17 @@
     \end{verbatim}
   \item \textbf{synopsis:}
     \begin{verbatim}
-    sddsquery SDDSfilename [SDDSfilename...]
-      [-sddsOutput[=filename]]
-      {-arrayList | -columnList | -parameterList | -version}
-      [-delimiter=delimitingString] [-appendUnits[=bare]] [-readAll]
+    sddsquery [<SDDSfilename>...]
+              [-pipe[=input]]
+              [-sddsOutput[=<filename>]]
+              [-arraylist]
+              [-associatelist]
+              [-columnlist]
+              [-parameterlist]
+              [-version]
+              [-delimiter=<delimiting-string>]
+              [-appendunits[=bare]]
+              [-readAll]
     \end{verbatim}
   \item \textbf{files:} The input filenames may name arbitrary SDDS files.
 
@@ -31,6 +40,8 @@
           \item \verb|Type| --- The SDDS data type name (e.g., double, float, etc.).
           \item \verb|Description| --- The description for the element.
           \item \verb|Group| --- The group name (for array elements only).
+          \item \verb|EnumValues| --- The mapping of an enum element, in the form of its \verb|enum_values| header field; empty
+            for other elements.  This column is always present.
         \end{itemize}
       \item Parameters:
         \begin{itemize}
@@ -39,12 +50,17 @@
         \end{itemize}
     \end{itemize}
   \item \textbf{switches:} Normal operation of \verb|sddsquery| results in a printout summarizing the header of each file. If one of
-    the options is given, however, this printout will not appear. Instead, the selected list of names appears for each file.
+    the list options is given, however, this printout will not appear. Instead, the selected list of names appears for each file.
+    If more than one list option is given, the last one is used.
     \begin{itemize}
+      \item \verb|-pipe[=input]| --- Read the file from the standard input, before any named files.
       \item \verb|sddsOutput[=filename]| --- Requests that output be delivered in SDDS protocol. If no \verb|filename| is given,
         the output is delivered to the standard output.
       \item \verb|arrayList| --- In non-SDDS output mode, requests that a list of array names be printed to the standard output, one
         name per line. In SDDS output mode, requests that only array information be provided.
+      \item \verb|associateList| --- In non-SDDS output mode, requests that a list of the file names of the associates be printed
+        to the standard output.  In SDDS output mode, it has no effect, and information on arrays, columns, and parameters is
+        provided.
       \item \verb|columnList| --- In non-SDDS output mode, requests that a list of column names be printed to the standard output,
         one name per line. In SDDS output mode, requests that only column information be provided.
       \item \verb|parameterList| --- In non-SDDS output mode, requests that a list of parameter names be printed to the standard

@@ -179,7 +179,10 @@ char *SDDS_CreateNamelistField(char *name, char *value) {
       vPtr = value;
       bPtr = buffer;
       while (*vPtr) {
-        if (*vPtr == '"')
+        /* Legacy readers keep the backslash of \" in the value, so an already
+         * escaped quote is written as is; escaping it again would add a backslash
+         * on every read-write round trip. */
+        if (*vPtr == '"' && (vPtr == value || vPtr[-1] != '\\'))
           *bPtr++ = '\\';
         *bPtr++ = *vPtr++;
       }

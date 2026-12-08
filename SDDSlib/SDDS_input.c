@@ -597,7 +597,9 @@ int32_t SDDS_ReadLayout(SDDS_DATASET *SDDS_dataset, FILE *fp) {
     SDDS_dataset->layout.data_command_seen = 0;
   }
   if (SDDS_dataset->layout.version < 1 || SDDS_dataset->layout.version > SDDS_VERSION) {
-    SDDS_SetError("Unsupported SDDS protocol version"); return 0;
+    closeLayoutFile(SDDS_dataset, fp);
+    SDDS_SetError("Unsupported SDDS protocol version");
+    return 0;
   }
   while ((retval = (SDDS_dataset->layout.version == 6 ? SDDS6_GetNamelist(SDDS_dataset, fp, 0) : SDDS_GetNamelist(SDDS_dataset, SDDS_dataset->layout.s, SDDS_MAXLINE, fp))) > 0) {
 #if DEBUG
@@ -772,7 +774,9 @@ int32_t SDDS_LZMAReadLayout(SDDS_DATASET *SDDS_dataset, struct lzmafile *lzmafp)
     SDDS_dataset->layout.data_command_seen = 0;
   }
   if (SDDS_dataset->layout.version < 1 || SDDS_dataset->layout.version > SDDS_VERSION) {
-    SDDS_SetError("Unsupported SDDS protocol version"); return 0;
+    closeLzmaLayoutFile(SDDS_dataset, lzmafp);
+    SDDS_SetError("Unsupported SDDS protocol version");
+    return 0;
   }
   while ((retval = (SDDS_dataset->layout.version == 6 ? SDDS6_GetNamelist(SDDS_dataset, lzmafp, 2) : SDDS_GetLZMANamelist(SDDS_dataset, SDDS_dataset->layout.s, SDDS_MAXLINE, lzmafp))) > 0) {
 #if DEBUG
@@ -947,7 +951,9 @@ int32_t SDDS_GZipReadLayout(SDDS_DATASET *SDDS_dataset, gzFile gzfp) {
   if (SDDS_dataset->layout.depth == 0)
     SDDS_dataset->layout.data_command_seen = 0;
   if (SDDS_dataset->layout.version < 1 || SDDS_dataset->layout.version > SDDS_VERSION) {
-    SDDS_SetError("Unsupported SDDS protocol version"); return 0;
+    closeGzipLayoutFile(SDDS_dataset, gzfp);
+    SDDS_SetError("Unsupported SDDS protocol version");
+    return 0;
   }
   while ((retval = (SDDS_dataset->layout.version == 6 ? SDDS6_GetNamelist(SDDS_dataset, gzfp, 1) : SDDS_GetGZipNamelist(SDDS_dataset, SDDS_dataset->layout.s, SDDS_MAXLINE, gzfp))) > 0) {
 #  if DEBUG

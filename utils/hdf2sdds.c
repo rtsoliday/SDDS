@@ -30,6 +30,7 @@ int DefineAttributeParameters(GLOBAL_VARS *gv);
 int SetAttributeParameters(GLOBAL_VARS *gv);
 int FreeAttributesMemory(GLOBAL_VARS *gv);
 int ConvertRankOneDatasets(hid_t loc_id, GLOBAL_VARS *gv);
+static long RankOneSddsType(hid_t datatype, size_t *elementSize, char *description, size_t descriptionSize);
 
 
 #define SET_PIPE 0
@@ -47,7 +48,7 @@ char *option[N_OPTIONS] = {
   "pipe", "query", "ascii", "binary", "dataset", "group", "withindex", "reduceFactor", "3doutput",
 };
 
-char *USAGE = "hdf2sdds <input-file> [<output-file>]\n[-pipe[=out]] [-dataset=<name>] [-group=<name>] \n[-query] [-ascii] [-binary] [-withIndex] [-reduceFactor=<integer>[,keep=<interger>]] [-3doutput]\n\n-group   The format is similar to a directory format, -group=/entry/data\n\nProgram by Robert Soliday. ("__DATE__")\n";
+char *USAGE = "hdf2sdds <input-file> [<output-file>]\n[-pipe[=out]] [-dataset=<name>] [-group=<name>] \n[-query] [-ascii] [-binary] [-withIndex] [-reduceFactor=<integer>[,keep=<integer>]] [-3doutput]\n\n-group   The format is similar to a directory format, -group=/entry/data\n\nProgram by Robert Soliday. ("__DATE__")\n";
 
 char *YeeElecFieldData[3]={"Ex", "Ey", "Ez"};
 char *YeeMagFieldData[3]={"Bx", "By", "Bz"};
@@ -220,15 +221,14 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
   hid_t group = file_id, dataset, datatype, dataspace, nativeType;
   hsize_t objects, objectIndex, dimensions[1], rows = 0, outputRows, row, outputRow;
   H5G_obj_t objectType;
-  H5T_class_t typeClass;
-  H5T_sign_t sign;
-  char **names = NULL, *name;
-  long *sddsTypes = NULL;
-  size_t *elementSizes = NULL;
-  long datasets = 0, datasetIndex;
+  char **names = NULL, *name, **skipped = NULL, description[64];
+  long *sddsTypes = NULL, sddsType;
+  size_t *elementSizes = NULL, elementSize;
+  long datasets = 0, datasetIndex, skips = 0, skipIndex, typeSkips = 0;
+  int rank;
   ssize_t nameLength;
   void *data = NULL;
-  int result = 0;
+  int result = 0, outputOpen = 0;
 
   if (gv->groupname) {
     group = H5Gopen(file_id, gv->groupname);
@@ -267,17 +267,41 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
       free(name);
       goto cleanup;
     }
-    if (H5Sget_simple_extent_ndims(dataspace) != 1) {
+    if ((rank = H5Sget_simple_extent_ndims(dataspace)) != 1) {
       H5Tclose(datatype);
       H5Sclose(dataspace);
       H5Dclose(dataset);
-      free(name);
-      if (gv->datasetname)
+      if (gv->datasetname || objectIndex == 0) {
+        /* The named dataset, or the group's first object, which the multidimensional converter takes. */
+        free(name);
+        result = 0;
         goto cleanup;
-      result = 0;
-      goto cleanup;
+      }
+      skipped = SDDS_Realloc(skipped, sizeof(*skipped) * (skips + 1));
+      skipped[skips] = malloc(2 * strlen(name) + 100);
+      sprintf(skipped[skips++], "warning: skipping %d-dimensional dataset %s (give -dataset=%s to convert it)", rank, name, name);
+      free(name);
+      continue;
     }
     H5Sget_simple_extent_dims(dataspace, dimensions, NULL);
+    if (!(sddsType = RankOneSddsType(datatype, &elementSize, description, sizeof(description)))) {
+      H5Tclose(datatype);
+      H5Sclose(dataspace);
+      H5Dclose(dataset);
+      if (gv->datasetname) {
+        fprintf(stderr, "unable to convert one-dimensional dataset %s: unsupported data type (%s)\n", name, description);
+        free(name);
+        result = -1;
+        goto cleanup;
+      }
+      /* Skip it; the warning is printed only if the other datasets are converted here. */
+      typeSkips++;
+      skipped = SDDS_Realloc(skipped, sizeof(*skipped) * (skips + 1));
+      skipped[skips] = malloc(strlen(name) + strlen(description) + 80);
+      sprintf(skipped[skips++], "warning: skipping one-dimensional dataset %s: unsupported data type (%s)", name, description);
+      free(name);
+      continue;
+    }
     if (datasets && dimensions[0] != rows) {
       fprintf(stderr, "unable to combine one-dimensional datasets: %s has %llu elements, expected %llu\n",
               name, (unsigned long long)dimensions[0], (unsigned long long)rows);
@@ -289,40 +313,44 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
       goto cleanup;
     }
     rows = dimensions[0];
-    typeClass = H5Tget_class(datatype);
-    sign = typeClass == H5T_INTEGER ? H5Tget_sign(datatype) : H5T_SGN_ERROR;
     names = SDDS_Realloc(names, sizeof(*names) * (datasets + 1));
     sddsTypes = SDDS_Realloc(sddsTypes, sizeof(*sddsTypes) * (datasets + 1));
     elementSizes = SDDS_Realloc(elementSizes, sizeof(*elementSizes) * (datasets + 1));
     names[datasets] = name;
-    if (typeClass == H5T_FLOAT && H5Tget_size(datatype) == 8) {
-      sddsTypes[datasets] = SDDS_DOUBLE;
-      elementSizes[datasets] = sizeof(double);
-    } else if (typeClass == H5T_FLOAT && H5Tget_size(datatype) == 4) {
-      sddsTypes[datasets] = SDDS_FLOAT;
-      elementSizes[datasets] = sizeof(float);
-    } else if (typeClass == H5T_INTEGER && H5Tget_size(datatype) == 4) {
-      sddsTypes[datasets] = sign == H5T_SGN_NONE ? SDDS_ULONG : SDDS_LONG;
-      elementSizes[datasets] = sizeof(int32_t);
-    } else if (typeClass == H5T_INTEGER && H5Tget_size(datatype) == 2) {
-      sddsTypes[datasets] = sign == H5T_SGN_NONE ? SDDS_USHORT : SDDS_SHORT;
-      elementSizes[datasets] = sizeof(short);
-    } else {
-      fprintf(stderr, "unable to convert one-dimensional dataset %s: unsupported numeric type\n", name);
-      H5Tclose(datatype);
-      H5Sclose(dataspace);
-      H5Dclose(dataset);
-      result = -1;
-      goto cleanup;
-    }
+    sddsTypes[datasets] = sddsType;
+    elementSizes[datasets] = elementSize;
     datasets++;
     H5Tclose(datatype);
     H5Sclose(dataspace);
     H5Dclose(dataset);
   }
 
-  if (!datasets)
+  if (!datasets) {
+    /* Without one-dimensional datasets to convert, other ranks are left to the multidimensional converter. */
+    if (typeSkips) {
+      for (skipIndex = 0; skipIndex < skips; skipIndex++)
+        fprintf(stderr, "%s\n", skipped[skipIndex]);
+      fprintf(stderr, "unable to convert %s: no one-dimensional dataset has a supported data type\n",
+              gv->groupname ? gv->groupname : "the file");
+      result = -1;
+    }
     goto cleanup;
+  }
+  for (skipIndex = 0; skipIndex < skips; skipIndex++)
+    fprintf(stderr, "%s\n", skipped[skipIndex]);
+  /* Check the column names before the output file is created, so a bad name leaves no empty file. */
+  for (datasetIndex = 0; datasetIndex < datasets; datasetIndex++) {
+    if (!SDDS_IsValidName(names[datasetIndex], "column")) {
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      result = -1;
+      goto cleanup;
+    }
+    if (gv->withindex && strcmp(names[datasetIndex], "Index") == 0) {
+      fprintf(stderr, "unable to convert one-dimensional dataset Index: -withIndex also defines a column Index\n");
+      result = -1;
+      goto cleanup;
+    }
+  }
   outputRows = 0;
   for (row = 0; row < rows; row++)
     if (gv->reduceFactor <= 1 || row % gv->reduceFactor == (hsize_t)(gv->keep - 1))
@@ -330,21 +358,24 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
 
   if (!SDDS_InitializeOutput(gv->SDDS_table, gv->outputmode, 1, "HDF5 one-dimensional datasets", NULL, gv->newfilename))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  outputOpen = 1;
   if (gv->withindex && SDDS_DefineColumn(gv->SDDS_table, "Index", NULL, NULL, NULL, NULL, SDDS_LONG, 0) < 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    goto outputFailure;
   for (datasetIndex = 0; datasetIndex < datasets; datasetIndex++)
     if (SDDS_DefineColumn(gv->SDDS_table, names[datasetIndex], NULL, NULL, NULL, NULL, sddsTypes[datasetIndex], 0) < 0)
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      goto outputFailure;
   if (!SDDS_WriteLayout(gv->SDDS_table) || !SDDS_StartTable(gv->SDDS_table, outputRows))
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    goto outputFailure;
 
   if (gv->withindex) {
     int32_t *indices = malloc(sizeof(*indices) * outputRows);
     for (row = outputRow = 0; row < rows; row++)
       if (gv->reduceFactor <= 1 || row % gv->reduceFactor == (hsize_t)(gv->keep - 1))
         indices[outputRow++] = (int32_t)row;
-    if (!SDDS_SetColumn(gv->SDDS_table, SDDS_SET_BY_NAME, indices, outputRows, "Index"))
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    if (!SDDS_SetColumn(gv->SDDS_table, SDDS_SET_BY_NAME, indices, outputRows, "Index")) {
+      free(indices);
+      goto outputFailure;
+    }
     free(indices);
   }
 
@@ -358,8 +389,7 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
       H5Tclose(nativeType);
       H5Tclose(datatype);
       H5Dclose(dataset);
-      result = -1;
-      goto cleanup;
+      goto outputFailure;
     }
     if (gv->reduceFactor > 1) {
       for (row = outputRow = 0; row < rows; row++) {
@@ -370,21 +400,35 @@ int ConvertRankOneDatasets(hid_t file_id, GLOBAL_VARS *gv) {
         outputRow++;
       }
     }
-    if (!SDDS_SetColumn(gv->SDDS_table, SDDS_SET_BY_NAME, data, outputRows, names[datasetIndex]))
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-    free(data);
-    data = NULL;
     H5Tclose(nativeType);
     H5Tclose(datatype);
     H5Dclose(dataset);
+    if (!SDDS_SetColumn(gv->SDDS_table, SDDS_SET_BY_NAME, data, outputRows, names[datasetIndex]))
+      goto outputFailure;
+    free(data);
+    data = NULL;
   }
+  outputOpen = 0;
   if (!SDDS_WriteTable(gv->SDDS_table) || !SDDS_Terminate(gv->SDDS_table))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   gv->datasetfound = 1;
   result = 1;
 
+outputFailure:
+  if (outputOpen) {
+    /* Do not leave an empty or partial output file behind. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(gv->SDDS_table);
+    if (gv->newfilename)
+      remove(gv->newfilename);
+    result = -1;
+  }
+
 cleanup:
   free(data);
+  for (skipIndex = 0; skipIndex < skips; skipIndex++)
+    free(skipped[skipIndex]);
+  free(skipped);
   for (datasetIndex = 0; datasetIndex < datasets; datasetIndex++)
     free(names[datasetIndex]);
   free(names);
@@ -393,6 +437,44 @@ cleanup:
   if (group != file_id)
     H5Gclose(group);
   return(result);
+}
+
+/**
+ * @brief Map the HDF5 type of a one-dimensional dataset to an SDDS column type.
+ *
+ * @param datatype HDF5 datatype of the dataset.
+ * @param elementSize Receives the size of one element in memory.
+ * @param description Receives a description of an unsupported type, for messages.
+ * @param descriptionSize Size of the description buffer.
+ * @return The SDDS type, or 0 if the type is not supported (strings, 1-byte integers, compound types, ...).
+ */
+static long RankOneSddsType(hid_t datatype, size_t *elementSize, char *description, size_t descriptionSize) {
+  H5T_class_t typeClass = H5Tget_class(datatype);
+  size_t size = H5Tget_size(datatype);
+  int isUnsigned = typeClass == H5T_INTEGER && H5Tget_sign(datatype) == H5T_SGN_NONE;
+
+  *elementSize = size;
+  if (typeClass == H5T_FLOAT && size == 8)
+    return SDDS_DOUBLE;
+  if (typeClass == H5T_FLOAT && size == 4)
+    return SDDS_FLOAT;
+  if (typeClass == H5T_INTEGER && size == 8)
+    return isUnsigned ? SDDS_ULONG64 : SDDS_LONG64;
+  if (typeClass == H5T_INTEGER && size == 4)
+    return isUnsigned ? SDDS_ULONG : SDDS_LONG;
+  if (typeClass == H5T_INTEGER && size == 2)
+    return isUnsigned ? SDDS_USHORT : SDDS_SHORT;
+  if (typeClass == H5T_INTEGER)
+    snprintf(description, descriptionSize, "%lu-byte integer", (unsigned long)size);
+  else if (typeClass == H5T_FLOAT)
+    snprintf(description, descriptionSize, "%lu-byte floating point", (unsigned long)size);
+  else if (typeClass == H5T_STRING)
+    snprintf(description, descriptionSize, "string");
+  else if (typeClass == H5T_COMPOUND)
+    snprintf(description, descriptionSize, "compound");
+  else
+    snprintf(description, descriptionSize, "non-numeric");
+  return 0;
 }
 
 herr_t file_info(hid_t loc_id, const char *name, void *opdata) {

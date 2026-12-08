@@ -140,19 +140,35 @@ bool parseBool(const std::string &value) {
   throwFormat("invalid boolean value: " + value);
 }
 
+/**
+ * @brief Parses a base-10 integer token.
+ *
+ * Surrounding whitespace and a '+' sign before the first digit are accepted, as the
+ * C library's sscanf conversions accept them.
+ *
+ * @param text Token text.
+ * @param what Value description used in the error message.
+ * @return Parsed value.
+ */
 template <class T>
 T parseInteger(const std::string &text, const char *what) {
   T result{};
   const std::string value = trim(text);
   const char *begin = value.data();
   const char *end = begin + value.size();
+  if (value.size() > 1 && value[0] == '+' && value[1] >= '0' && value[1] <= '9')
+    ++begin;
   const auto converted = std::from_chars(begin, end, result, 10);
   if (converted.ec != std::errc() || converted.ptr != end)
     throwFormat(std::string("invalid ") + what + ": " + text);
   return result;
 }
 
-/** @brief Accept the whitespace permitted around C-library enum codes. */
+/**
+ * @brief Accept the whitespace permitted around C-library enum codes.
+ *
+ * Like C SDDS_ParseEnumCode, a '+' sign is not accepted.
+ */
 std::int32_t parseEnumCode(const std::string &text, const char *what) {
   const auto first = std::find_if_not(text.begin(), text.end(), [](unsigned char c) {
     return std::isspace(c);
@@ -160,7 +176,10 @@ std::int32_t parseEnumCode(const std::string &text, const char *what) {
   const auto last = std::find_if_not(text.rbegin(), text.rend(), [](unsigned char c) {
     return std::isspace(c);
   }).base();
-  return parseInteger<std::int32_t>(first < last ? std::string(first, last) : std::string{}, what);
+  const std::string code = first < last ? std::string(first, last) : std::string{};
+  if (!code.empty() && code.front() == '+')
+    throwFormat(std::string("invalid ") + what + ": " + code);
+  return parseInteger<std::int32_t>(code, what);
 }
 
 std::string unescape(std::string_view input, bool strict = false) {
@@ -1347,6 +1366,41 @@ class BufferedStream {
 
 using Tags = std::vector<std::pair<std::string, std::string>>;
 
+/**
+ * @brief Decides whether an SDDS1-5 quote after an escaped backslash ends a quoted value.
+ *
+ * @details The C library ends a quoted SDDS1-5 namelist value only at a quote that
+ * no backslash precedes, and keeps the value text verbatim. A C copy of a value
+ * holding \" therefore writes it back as \\" inside the value. The C++ writer
+ * escapes backslashes, so its value that ends in a backslash also ends in \\".
+ * Such a quote ends the value only when what follows it is what may follow a
+ * value: separators, then the end of the command, "&end", or the next tag's "=".
+ * This keeps every header the C++ reader already accepted parsing the same way.
+ *
+ * @param text Namelist command text.
+ * @param quote Index of a quote preceded by an even, nonzero number of backslashes.
+ * @return True when the quote ends the value; false when it is part of the value.
+ */
+bool legacyQuoteEndsValue(std::string_view text, std::size_t quote) {
+  auto space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+  std::size_t position = quote + 1;
+  while (position < text.size() && (space(text[position]) || text[position] == ','))
+    ++position;
+  if (position >= text.size())
+    return true;
+  if (text.size() - position >= 4 && lower(std::string(text.substr(position, 4))) == "&end")
+    return true;
+  const std::size_t keyStart = position;
+  while (position < text.size() && text[position] != '=' && text[position] != ',' &&
+         !space(text[position]))
+    ++position;
+  if (position == keyStart)
+    return false;
+  while (position < text.size() && space(text[position]))
+    ++position;
+  return position < text.size() && text[position] == '=';
+}
+
 Tags parseTags(std::string_view text, bool strict) {
   Tags tags;
   std::size_t position = 0;
@@ -1374,7 +1428,9 @@ Tags parseTags(std::string_view text, bool strict) {
       bool escaped = false;
       while (position < text.size()) {
         const char c = text[position++];
-        if (c == '"' && !escaped)
+        if (c == '"' && !escaped &&
+            (strict || value.empty() || value.back() != '\\' ||
+             legacyQuoteEndsValue(text, position - 1)))
           break;
         value.push_back(c);
         if (c == '\\' && !escaped)
@@ -1517,7 +1573,8 @@ std::optional<Namelist> readNamelist(BufferedStream &stream, const ReaderOptions
     bool escaped = false;
     for (std::size_t i = 0; i + 3 < command.size(); ++i) {
       const char c = command[i];
-      if (c == '"' && !escaped)
+      if (c == '"' && !escaped &&
+          (!quoted || command[i - 1] != '\\' || legacyQuoteEndsValue(command, i)))
         quoted = !quoted;
       if (!quoted && c == '&' && lower(command.substr(i, 4)) == "&end") {
         const std::string body = command.substr(1, i - 1);
@@ -2461,13 +2518,14 @@ void writeLayout(BufferedStream &stream, Layout &layout, const WriterOptions &op
   for (const auto &definition : layout.arrays) {
     std::string command = "&array " + fieldTags(definition);
     if (definition.groupName) command += "group_name=" + quote(definition.groupName) + ", ";
-    if (definition.fieldLength) command += "field_length=" + std::to_string(definition.fieldLength) + ", ";
+    // field_length is not written, as by the C library: no writer produces fixed-width
+    // fields, and a C reader would split the free-format ASCII data at that width.
     command += "dimensions=" + std::to_string(definition.dimensions) + ", &end\n";
     stream.write(command);
   }
   for (const auto &definition : layout.columns) {
+    // field_length is not written; see the array definitions above.
     std::string command = "&column " + fieldTags(definition);
-    if (definition.fieldLength) command += "field_length=" + std::to_string(definition.fieldLength) + ", ";
     stream.write(command + "&end\n");
   }
   for (const auto &definition : layout.associates) {
@@ -3812,8 +3870,49 @@ struct Writer::Impl {
   bool pathBacked = false;
   bool disconnected = false;
   bool closed = false;
+  /** Set when a page failed after its bytes began reaching the output. */
+  std::optional<std::string> failure;
 
+  /** @brief Throws the recorded failure once a page write has left partial output. */
+  void requireUsable() const {
+    if (failure)
+      throwState(*failure);
+  }
+
+  /**
+   * @brief Drops a complete page given to write() when it was not written.
+   *
+   * Nothing of the page reached the output unless a failure was recorded, and the
+   * writer had no active page before write(), so the writer can take a corrected page.
+   */
+  void discardUnwrittenPage() {
+    if (!failure)
+      current.reset();
+  }
+
+  /** @brief Closes output that holds a partial page, without writing the active page. */
+  void releaseFailedOutput() noexcept {
+    try {
+      if (stream && !disconnected)
+        stream->close();
+    } catch (...) {
+    }
+    current.reset();
+    lock.reset();
+    closed = true;
+  }
+
+  /**
+   * @brief Validates and writes the active page.
+   *
+   * A page rejected by validation leaves the writer and its output unchanged. Any
+   * later failure in a direct (not atomic-rewrite) write may leave a partial page,
+   * so it is recorded and every later page operation fails with that message.
+   *
+   * @param keepOpen Whether the page stays active for further updates.
+   */
   void writeCurrent(bool keepOpen) {
+    requireUsable();
     if (!current)
       throwState("no page has been started");
     if (disconnected)
@@ -3865,11 +3964,22 @@ struct Writer::Impl {
         pageStart = stream->seekable() ? std::optional<std::uint64_t>(stream->tell())
                                        : std::nullopt;
       }
-      writePageData(*stream, *current, *layout, options, pageNumber + 1);
-      if (snapshotWritten)
-        stream->truncate(stream->tell());
-      snapshotWritten = true;
-      stream->flush();
+      try {
+        writePageData(*stream, *current, *layout, options, pageNumber + 1);
+        if (snapshotWritten)
+          stream->truncate(stream->tell());
+        snapshotWritten = true;
+        stream->flush();
+      } catch (const std::exception &error) {
+        failure = "an earlier page write failed after output began, so the output may end "
+                  "with a partial page and no further pages can be written (" +
+                  std::string(error.what()) + ")";
+        throw;
+      } catch (...) {
+        failure = "an earlier page write failed after output began, so the output may end "
+                  "with a partial page and no further pages can be written";
+        throw;
+      }
     }
     if (!keepOpen) {
       ++pageNumber;
@@ -4027,35 +4137,46 @@ std::int64_t Writer::rowsPresent() const noexcept {
 void Writer::write(const Page &page) {
   if (!impl_ || impl_->closed)
     throwState("writer is closed");
+  impl_->requireUsable();
   if (impl_->current)
     throwState("commit the current page before writing another page");
   impl_->current = page;
   try {
     impl_->writeCurrent(false);
   } catch (const Error &error) {
+    impl_->discardUnwrittenPage();
     throwWithContext(error, impl_->path, impl_->pageNumber + 1,
                      impl_->stream ? std::optional<std::uint64_t>(impl_->stream->offset())
                                    : std::nullopt);
+  } catch (...) {
+    impl_->discardUnwrittenPage();
+    throw;
   }
 }
 
 void Writer::write(Page &&page) {
   if (!impl_ || impl_->closed) throwState("writer is closed");
+  impl_->requireUsable();
   if (impl_->disconnected) throwState("writer is disconnected");
   if (impl_->current) throwState("commit the current page before writing another page");
   impl_->current.emplace(std::move(page));
   try {
     impl_->writeCurrent(false);
   } catch (const Error &error) {
+    impl_->discardUnwrittenPage();
     throwWithContext(error, impl_->path, impl_->pageNumber + 1,
                      impl_->stream ? std::optional<std::uint64_t>(impl_->stream->offset())
                                    : std::nullopt);
+  } catch (...) {
+    impl_->discardUnwrittenPage();
+    throw;
   }
 }
 
 void Writer::beginPage(std::int64_t expectedRows) {
   if (!impl_ || impl_->closed)
     throwState("writer is closed");
+  impl_->requireUsable();
   if (impl_->current)
     throwState("a page is already active");
   if (expectedRows < 0)
@@ -4171,15 +4292,31 @@ void Writer::reconnect() {
 void Writer::close() {
   if (!impl_ || impl_->closed)
     return;
+  const auto offset = [this]() {
+    return impl_->stream ? std::optional<std::uint64_t>(impl_->stream->offset()) : std::nullopt;
+  };
+  if (impl_->failure) {
+    const auto failedOffset = offset();
+    impl_->releaseFailedOutput();
+    throw StateError(ErrorKind::State, *impl_->failure, impl_->path, impl_->pageNumber + 1,
+                     std::nullopt, failedOffset);
+  }
   try {
     if (impl_->current)
       impl_->writeCurrent(false);
     if (impl_->stream && !impl_->disconnected)
       impl_->stream->close();
   } catch (const Error &error) {
-    throwWithContext(error, impl_->path, impl_->pageNumber + 1,
-                     impl_->stream ? std::optional<std::uint64_t>(impl_->stream->offset())
-                                   : std::nullopt);
+    // A rejected active page stays active, so it can be corrected and the writer closed
+    // again. A page that failed part way leaves nothing more to write.
+    const auto failedOffset = offset();
+    if (impl_->failure)
+      impl_->releaseFailedOutput();
+    throwWithContext(error, impl_->path, impl_->pageNumber + 1, failedOffset);
+  } catch (...) {
+    if (impl_->failure)
+      impl_->releaseFailedOutput();
+    throw;
   }
   impl_->lock.reset();
   impl_->closed = true;

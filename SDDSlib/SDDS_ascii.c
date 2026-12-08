@@ -1149,10 +1149,8 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
       SDDS_SetError("Unable to read array--pointer to structure storage area is NULL (SDDS_ReadAsciiArrays)");
       return (0);
     }
-    if (array->definition && !SDDS_FreeArrayDefinition(array->definition)) {
-      SDDS_SetError("Unable to get array--array definition corrupted (SDDS_ReadAsciiArrays)");
-      return (0);
-    }
+    /* SDDS_SetArray() may have pointed this array at the layout's own definition. */
+    SDDS_ReleaseArrayDefinition(array, layout->array_definition + i);
     if (!SDDS_CopyArrayDefinition(&array->definition, layout->array_definition + i)) {
       SDDS_SetError("Unable to read array--definition copy failed (SDDS_ReadAsciiArrays)");
       return (0);
@@ -1281,6 +1279,25 @@ int32_t SDDS_ReadAsciiPage(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, 
  */
 int32_t SDDS_ReadAsciiPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t last_rows) {
   return SDDS_ReadAsciiPageDetailed(SDDS_dataset, 1, 0, last_rows, 0);
+}
+
+/**
+ * @brief Release the row buffer and sparse-statistics buffers of SDDS_ReadAsciiPageDetailed().
+ *
+ * @param bigBuffer The line buffer; set to NULL.
+ * @param statData The per-column statistics buffers (may be NULL); set to NULL.
+ * @param columns The number of columns in the layout.
+ */
+static void freeAsciiPageBuffers(char **bigBuffer, void ***statData, int64_t columns) {
+  int64_t i;
+  free(*bigBuffer);
+  *bigBuffer = NULL;
+  if (*statData) {
+    for (i = 0; i < columns; i++)
+      free((*statData)[i]);
+    free(*statData);
+    *statData = NULL;
+  }
 }
 
 /**
@@ -1469,6 +1486,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       }
 #endif
       if (sscanf(s, "%" SCNd64, &n_rows) != 1 || n_rows < 0) {
+        free(bigBuffer);
         SDDS_SetError("Unable to read page--file has no (valid) number-of-rows entry (SDDS_ReadAsciiPage)");
         return (0);
       }
@@ -1495,6 +1513,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     if (rows_to_store >= SDDS_dataset->n_rows_allocated) {
       /* lengthen the page */
       if (!SDDS_LengthenTable(SDDS_dataset, rows_to_store - SDDS_dataset->n_rows_allocated)) {
+        free(bigBuffer);
         SDDS_SetError("Unable to read page--couldn't lengthen data page (SDDS_ReadAsciiPage)");
         return (0);
       }
@@ -1515,6 +1534,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       if (j >= SDDS_dataset->n_rows_allocated) {
         /* lengthen the page */
         if (!SDDS_LengthenTable(SDDS_dataset, TABLE_LENGTH_INCREMENT)) {
+          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           SDDS_SetError("Unable to read page--couldn't lengthen data page (SDDS_ReadAsciiPage)");
           return (0);
         }
@@ -1552,11 +1572,10 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
               }
               /* error, but may be recoverable */
               gzseek(gzfp, 0L, SEEK_END);
+              freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
               if (SDDS_dataset->autoRecover) {
                 SDDS_dataset->autoRecovered = 1;
                 SDDS_ClearErrors();
-                if (bigBuffer)
-                  free(bigBuffer);
                 return (SDDS_dataset->page_number);
               }
               SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
@@ -1575,11 +1594,10 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
                 }
                 /* error, but may be recoverable */
                 lzma_seek(lzmafp, 0L, SEEK_END);
+                freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
                 if (SDDS_dataset->autoRecover) {
                   SDDS_dataset->autoRecovered = 1;
                   SDDS_ClearErrors();
-                  if (bigBuffer)
-                    free(bigBuffer);
                   return (SDDS_dataset->page_number);
                 }
                 SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
@@ -1596,11 +1614,10 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
                 }
                 /* error, but may be recoverable */
                 fseek(fp, 0L, SEEK_END);
+                freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
                 if (SDDS_dataset->autoRecover) {
                   SDDS_dataset->autoRecovered = 1;
                   SDDS_ClearErrors();
-                  if (bigBuffer)
-                    free(bigBuffer);
                   return (SDDS_dataset->page_number);
                 }
                 SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
@@ -1631,20 +1648,20 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 #if defined(zLib)
           }
 #endif
+          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           if (layout->column_definition[i].type != SDDS_ENUM && SDDS_dataset->autoRecover) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
-            if (bigBuffer)
-              free(bigBuffer);
             return (SDDS_dataset->page_number);
           }
           SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
           SDDS_SetError("Unable to read page--scanning error (SDDS_ReadAsciiPage)");
           return (0);
         }
+        /* k counts every row read from the page, including rows that sparsing discards. */
         if (layout->column_definition[i].type == SDDS_ENUM &&
-            !SDDS_ValidateEnumData(layout->column_definition[i].enum_definition, (int32_t *)SDDS_dataset->data[i] + j, 1)) {
-          free(bigBuffer);
+            !SDDS_ValidateEnumDataAt(layout->column_definition[i].enum_definition, (int32_t *)SDDS_dataset->data[i] + j, 1, k)) {
+          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           return 0;
         }
         if (sparse_statistics != 0) {
@@ -1711,11 +1728,10 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 #if defined(zLib)
         }
 #endif
+        freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
         if (SDDS_dataset->autoRecover) {
           SDDS_dataset->autoRecovered = 1;
           SDDS_ClearErrors();
-          if (bigBuffer)
-            free(bigBuffer);
           return (SDDS_dataset->page_number);
         }
         SDDS_SetReadRecoveryMode(SDDS_dataset, 1);

@@ -60,6 +60,12 @@ sddslockin [-pipe[=input][,output]] [inputFile] [outputFile]
   (in radians), and a parameter \emph{name}{\tt MeanRemoved} giving the mean subtracted with \verb|-removeMean| (zero
   otherwise).  The parameters {\tt LockinIndependentVariable} and {\tt LockinRows} give the name of the independent
   column and the number of rows analyzed.  All parameters of \emph{inputFile} are transferred to \emph{outputFile}.
+
+  A page with no rows gives NaN amplitudes and phases at frequencies given with \verb|-atValues|, \verb|-fileValues|,
+  or an explicit range.  A page with fewer than two rows, or with a constant independent column, has no default range
+  for \verb|-sequence| or \verb|-equispaced|; the program prints a warning and gives an output page with no rows for
+  it, and goes on to the next page.  If an input page cannot be read, the program exits with an error; the pages
+  already written remain readable.
   \item \textbf{switches:}
     \begin{itemize}
       \item \verb|-pipe[=input][,output]| --- The standard SDDS Toolkit pipe option.
@@ -78,7 +84,9 @@ sddslockin [-pipe[=input][,output]] [inputFile] [outputFile]
       $1/(2\Delta x)$, where $\Delta x$ is the mean spacing of the independent column; the frequencies may then differ
       from page to page.
       \item {\tt -equispaced={\em spacing}[,{\em start},{\em end}]} --- Specifies frequencies separated by
-      {\em spacing}.  The range is determined as for \verb|-sequence|.
+      {\em spacing}, which must be positive.  The range is determined as for \verb|-sequence|.  The frequencies are
+      {\em start}, {\em start}$+${\em spacing}, and so on, up to but not beyond {\em end}.  It is an error if this
+      gives more than 2147483647 frequencies.
       \item \verb|-removeMean| --- Subtracts the mean of each dependent column, page by page, before detection, so
       that it cannot leak into the result.  This matters when the data do not span an integer number of periods.
       \item {\tt -threads={\em number}} --- Specifies the number of threads to use (default 1).  When there are at

@@ -1712,9 +1712,9 @@ static char *split_option[SPLIT_OPTIONS] = {
         } ;
 */
 
-static char *split_usage = "-split={parameterChange=<parameter-name>[,width=<value>][,start=<value>] |\n\
- columnBin=<column-name>,width=<value>[,start=<value>][,completely] |\n\
- pages[,interval=<interval>][,nocolorbar][,reverseOrder] }\n";
+static char *split_usage = "-split={parameterChange=<parameter-name>,width=<value>[,start=<value>] |\n\
+ columnBin=<column-name>[,width=<value>][,start=<value>][,completely] |\n\
+ pages[,interval=<interval>] }[,nocolorbar][,reverseOrder]\n";
 
 long split_AP(PLOT_SPEC *plotspec, char **item, long items)
 {

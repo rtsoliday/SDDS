@@ -224,6 +224,12 @@ private:
   void refreshColumnRowFilter(bool showMessageOnError);
   void message(const QString &text);
   void markDirty();
+  /** Mark a change that Undo cannot revert, so the document stays modified until saved. */
+  void markUnrecordedChange();
+  /** Record that the document matches its file, after a load or a save. */
+  void markClean();
+  /** Follow the undo stack's clean state, so undoing back to the saved state clears Modified. */
+  void undoCleanChanged(bool clean);
   bool replaceEnumMapping(int kind, int index, const QString &mapping,
                           const QString *newFixedLabel = nullptr);
   bool maybeSave();
@@ -234,6 +240,8 @@ private:
   SDDS_DATASET dataset;
   bool datasetLoaded;
   bool dirty;
+  /** Changes since the last load or save that are not on the undo stack. */
+  bool unrecordedChanges{false};
   bool asciiSave;
 
   QPlainTextEdit *consoleEdit;

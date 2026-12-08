@@ -115,7 +115,7 @@ char *USAGE4 = "  -yScalesGroup={ID=<string>|fileIndex|fileString|nameIndex|name
   -legend={{xy}symbol|{xy}description|{xy}name|filename|specified=<string>|parameter=<name>}{,editCommand=<edit-string>}[,units][,firstFileOnly][,scale=<value>][,thickness=<integer>][,nosubtype]\n\
   -pointlabel=<name>[,edit=<editCommand>][,scale=<number>][,justifyMode={rcl}{bct}][,thickness=<integer>[,lineType=<integer>]][,vertical]\n\
   -newPanel  -endPanel  -nextPage\n\
-  -split={parameterChange=<parameter-name>[,width=<value>][,offset=<value>]|columnbin=<column-name},width=<value>[,offset=<value>][,completely]|pages[,interval=<interval>]}\n\
+  -split={parameterChange=<parameter-name>,width=<value>[,start=<value>]|columnBin=<column-name>[,width=<value>][,start=<value>][,completely]|pages[,interval=<interval>]}[,nocolorbar][,reverseOrder]\n\
   -transpose \n\
   -mode=[{x|y}={linear|log|autolog|specialScales|normalize|offset|center|meanCenter|fractionalDeviation}][,...]\n\
   -stagger=[{xy}Increment=<value>][,files][,datanames]\n\

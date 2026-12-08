@@ -1,18 +1,28 @@
 \begin{sddsprog}{sddssort}
   \item \textbf{description:} \verb|sddssort| sorts the tabular data section of a data set by the values in named columns.
     Any number of columns may be involved in the sort, and sorting order may be individually specified.
+    Pages may also be sorted by parameter values.
+    Enum columns and parameters are sorted by their labels, compared byte by byte as UTF-8 text, not by their codes;
+    \verb|decreasing| reverses this order.  To sort enums by their codes, first convert them to \verb|long| with
+    \progref{sddscast}.
   \item \textbf{examples:}
     \begin{verbatim}
     sddssort APS.twi APS.twi.sorted -column=ElementName
     sddssort APS.twi APS.twi.sorted -column=ElementName -unique
+    sddssort states.sdds sorted.sdds -column=state
     \end{verbatim}
   \item \textbf{synopsis:}
     \begin{verbatim}
-    sddssort [-pipe=[input][,output]] [SDDSinput] [SDDSoutput]
-      -column=name[, {increasing | decreasing}] [-column...]
-      [-parameter=name[, {increasing | decreasing}] ...]
-      [-numericHigh] [-nonDominateSort]
-      [-unique[=count]] [-noWarnings]
+    sddssort [<SDDSinput>] [<SDDSoutput>]
+             [-pipe=[input][,output]]
+             [-column=<name>[,{increasing|decreasing}|{minimize|maximize}][,absolute]...]
+             [-unique[=count]]
+             [-nowarnings]
+             [-parameter=<name>[,{increasing|decreasing}]...]
+             [-numericHigh]
+             [-nonDominateSort]
+             [-hypervolume=<ref1>,<ref2>,...]
+             [-majorOrder=row|column]
     \end{verbatim}
   \item \textbf{files:} \emph{SDDSinput} is an SDDS file to be sorted. If it contains multiple data pages, they are treated
     separately. \emph{Warning:} if \emph{SDDSoutput} is not given and \verb|-pipe=output| is not specified, then
@@ -20,14 +30,16 @@
   \item \textbf{switches:}
     \begin{itemize}
       \item \verb|-pipe=[input][,output]| --- The standard SDDS pipe option.
-      \item \verb!-column=name[, {increasing | decreasing}]! --- Requests that the column \emph{name} be used to order the rows of each tabular data section. Each subsequent \verb|column| request specifies a subsort of the ordering produced by the previous requests. The \verb|increasing| and \verb|decreasing| keywords may be given to specify the desired ordering of the (sub)sort, with increasing order being the default.
-      \item \verb!-parameter=name[, {increasing | decreasing}]! --- Similar to column requests, but sort the data pages by parameters.
-      \item \verb|-unique[=count]| --- Specifies that for any rows that are identical in the sort column values, only the first should be included in the output file. If the \verb|count| qualifier is given, then a count of the number of identical rows is supplied in a column called \verb|IdenticalCount|.
+      \item \verb!-column=name[,{increasing|decreasing}|{minimize|maximize}][,absolute]! --- Requests that the column \emph{name} be used to order the rows of each tabular data section. Each subsequent \verb|column| request specifies a subsort of the ordering produced by the previous requests. The \verb|increasing| and \verb|decreasing| keywords may be given to specify the desired ordering of the (sub)sort, with increasing order being the default. With \verb|-nonDominateSort|, the \verb|minimize| (default) and \verb|maximize| keywords give the direction of each objective instead. The \verb|absolute| keyword sorts by absolute value. \verb|absolute| and \verb|-nonDominateSort| may not be used with an enum column.
+      \item \verb!-parameter=name[,{increasing|decreasing}]! --- Similar to column requests, but sort the data pages by parameters.
+      \item \verb|-unique[=count]| --- Specifies that for any rows that are identical in the sort column values, only the first should be included in the output file. If the \verb|count| qualifier is given, then a count of the number of identical rows is supplied in a column called \verb|IdenticalCount|. Enum values are identical when their labels, and hence their codes, are the same.
       \item \verb|-nonDominateSort| --- Perform non-dominated-sort when multiply sorting columns supplied. Non-dominated-sort only works for numeric columns.
-      \item \verb|-numericHigh| --- Works for string sorting which rank the numeric characters higher than other characters in a string comparison. It also ranks numeric character sets with fewer characters below numeric character sets with more characters.
+      \item \verb|-hypervolume=ref1,ref2,...| --- Requires \verb|-nonDominateSort| with two or more \verb|-column| objectives. Computes the hypervolume of the first (Pareto) front of feasible rows relative to the given reference point, and stores it in a \verb|double| parameter named \verb|Hypervolume|, one value per page. Give one reference value per \verb|-column| objective, in the same order; each should be a worst-case (dominated) value for that objective.
+      \item \verb|-numericHigh| --- Works for string sorting which rank the numeric characters higher than other characters in a string comparison. It also ranks numeric character sets with fewer characters below numeric character sets with more characters. It does not apply to enum labels.
       \item \verb|-noWarnings| --- Suppresses warning messages.
+      \item \verb+-majorOrder=row|column+ --- Write the column data of the output in row-major or column-major order.
     \end{itemize}
-  \item \textbf{see also:} \progref{sddssortcolumn}
+  \item \textbf{see also:} \progref{sddssortcolumn}, \progref{sddscast}
   \item \textbf{author:} M. Borland, ANL/APS.
 \end{sddsprog}
 

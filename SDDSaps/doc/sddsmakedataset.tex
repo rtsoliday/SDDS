@@ -29,31 +29,50 @@ pi =           3.141593e+00  UserName =         somebody
      9            19                  i
     10            23                  j
 \end{verbatim}
+The following command creates a file with an enum column whose codes 0, 10, and -1 have the labels \verb|OFF|, \verb|ON|, and \verb|FAULT|:
+\begin{verbatim}
+sddsmakedataset states.sdds -column=state,type=enum -data=0,10,-1 \
+  '-enumValues=column,state,0:OFF,10:ON,-1:FAULT'
+\end{verbatim}
 \item \textbf{synopsis:}
 \begin{verbatim}
-sddsmakedataset [<outputFile> | -pipe=out] \
-  [-defaultType={double|float|long|short|string|character}] \
-  [-parameter=<name>[,type=<string>][,units=<string>][,symbol=<string>][,description=<string>]] \
-  [-data=<value>] -parameter=... -data=... \
-  [-column=<name>[,type=<string>][,units=<string>][,symbol=<string>][,description=<string>]] \
-  [-data=<listOfCommaSeparatedValue>] -column=... -data=... \
-  [-noWarnings] [-description=<string>] [-contents=<string>] [-mode=<string>]
+sddsmakedataset [<outputFile> | -pipe=out]
+  [-defaultType={double|float|long64|ulong64|long|ulong|short|ushort|string|character}]
+  [-parameter=<name>[,type=<string>][,units=<string>][,symbol=<string>][,description=<string>]]
+  [-data=<value>] -parameter=... -data=...
+  [-column=<name>[,type=<string>][,units=<string>][,symbol=<string>][,description=<string>]]
+  [-data=<listOfCommaSeparatedValue>] -column=... -data=...
+  [-array=<name>[,type=<string>][,units=<string>][,symbol=<string>][,description=<string>]]
+  [-data=<listOfCommaSeparatedValue>] -array=... -data=...
+  [-enumValues=<column|parameter|array>,<name>,<code:label,...>]
+  [-noWarnings]
+  [-ascii]
+  [-description=<string>]
+  [-contents=<string>]
+  [-append[=merge]]
+  [-majorOrder=row|column]
 \end{verbatim}
 \item \textbf{switches:}
 \begin{itemize}
   \item \verb|outputFile| --- SDDS output file for writing the data.
-  \item \verb|-pipe=out| --- Output the data in SDDS format to the pipe instead of to a file.
-  \item \verb|-defaultType| --- Specify the default data type for parameters and columns if not specified in the parameter or column definition.
-  \item \verb|-parameter| --- Specify the parameter name, data type, units, symbol and description.
-  \item \verb|-column| --- Specify the column name, data type, units, symbol and description.
+  \item \verb|-pipe=out| --- Output the data in SDDS format to the pipe instead of to a file.  Only \verb|out| is accepted.
+  \item \verb|-defaultType| --- Specify the default data type for parameters, columns, and arrays whose definitions do not give one.
+  \item \verb|-parameter| --- Specify the parameter name, data type, units, symbol and description.  The following \verb|-data| option gives its value.
+  \item \verb|-column| --- Specify the column name, data type, units, symbol and description.  The following \verb|-data| option gives its values as a comma-separated list.
+  \item \verb|-array| --- Specify the array name, data type, units, symbol and description.  The following \verb|-data| option gives its values as a comma-separated list.  Only one-dimensional arrays are supported.
+  \item \verb|-data| --- Give the data for the preceding \verb|-parameter|, \verb|-column|, or \verb|-array| option.  An element without data is not written.  For an enum, give the integer codes, not the labels; each must be a signed 32-bit integer in the mapping.
+  \item \verb+-enumValues=<column|parameter|array>,<name>,<code:label,...>+ --- Give the mapping of an enum element, which must be defined with \verb|type=enum|.  The mapping is a list of \verb|code:label| pairs with signed 32-bit codes and unique codes and labels.  Only the first two commas separate the fields; the rest of the option is the mapping, in which \verb|\,|, \verb|\:|, \verb|\\|, \verb|\"|, \verb|\n|, \verb|\r|, and \verb|\t| write a comma, colon, backslash, double quote, newline, carriage return, and tab in a label.  Quote the option to protect it from the shell.  Give the option once for each enum element.  It is an error to give it for an element that is not defined, that is not of type \verb|enum|, or more than once for the same element.  The output file is written as SDDS6 when it contains an enum.
   \item \verb|-noWarnings| --- Do not print warning messages.
   \item \verb|-ascii| --- Output the file in ASCII mode; default is binary.
   \item \verb|-description| --- Description of output file.
-  \item \verb|-contents| --- Contents of the description.
+  \item \verb|-contents| --- Contents of the description.  It is written only if \verb|-description| is also given; otherwise a warning is printed.
+  \item \verb|-append[=merge]| --- Append the data to an existing file as a new page.  With \verb|merge|, add the rows to the last page instead.  The parameters, columns, and arrays must match those of the file, and each enum must have the same mapping as in the file.
+  \item \verb+-majorOrder=row|column+ --- Write the column data in row-major or column-major order.
 \end{itemize}
 \item \textbf{see also:}
 \begin{itemize}
   \item \progref{sddsprintout}
+  \item \progref{sddscast}
 \end{itemize}
 \item \textbf{author:} H. Shang, ANL/APS.
 \end{sddsprog}

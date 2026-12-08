@@ -1,29 +1,43 @@
 \begin{sddsprog}{sddscast}
-  \item \textbf{description:} \verb|sddscast| converts numeric columns, parameters, or arrays from one data type to another within an SDDS file.
+  \item \textbf{description:} \verb|sddscast| converts columns, parameters, or arrays from one data type to another within an SDDS file.  Numeric data may be cast to any other numeric type.  It also converts enums explicitly: an enum may be converted to \verb|long| (its codes), to \verb|string| (its labels), or to an enum with a different mapping (matching by label), and a \verb|long| or \verb|string| element may be converted to an enum.  Every conversion to an enum requires the new mapping, given with \verb|-enumValues|.  Converting enums to \verb|long| or \verb|string| also produces a file that programs built with releases before SDDS 6.0 can read, provided no enums remain.
   \item \textbf{examples:}
 \begin{verbatim}
 sddscast APS.twi -cast=col,*,double,float
 sddscast APS.twi -cast=col,'(col1,col2,col3)',double,float
 sddscast APS.twi -cast=col,'(col1,col4,col5)','(double,float,float)',long
 sddscast APS.twi '-cast=col,(col1,col4,col5),(double,float,float),long'
+sddscast states.sdds codes.sdds -cast=column,state,enum,long
+sddscast states.sdds labels.sdds -cast=column,state,enum,string
+sddscast labels.sdds states.sdds -cast=column,state,string,enum \
+  '-enumValues=column,state,7:OFF,8:ON,9:FAULT'
+sddscast states.sdds remapped.sdds -cast=column,state,enum,enum \
+  '-enumValues=column,state,7:OFF,8:ON,9:FAULT'
 \end{verbatim}
   \item \textbf{synopsis:}
 \begin{verbatim}
-sddscast [inputFile] [outputFile]
-         [-pipe=[input][,output]]
+sddscast [<source-file>] [<target-file>]
+         [-pipe=[<input>][,<output>]]
          [-noWarnings]
-         [-majorOrder={row|column}]
-         -cast={column|parameter|array},<names>,<typeNames>,<newType>
+          -cast=<mode>,<columnNames>,<typeNames>,<newType>
+         [-majorOrder=row|column]
+         [-enumValues=<column|parameter|array>,<name>,<code:label,...>]
 \end{verbatim}
   \item \textbf{files:}
   \begin{itemize}
-    \item \emph{inputFile} \textendash{} SDDS file containing data to be cast.
-    \item \emph{outputFile} \textendash{} SDDS file to receive the result; if omitted and no output pipe is given, the input is replaced.
+    \item \emph{source-file} \textendash{} SDDS file containing data to be cast.
+    \item \emph{target-file} \textendash{} SDDS file to receive the result; if omitted and no output pipe is given, the input is replaced.
   \end{itemize}
   \item \textbf{switches:}
   \begin{itemize}
-    \item \verb+-cast={column|parameter|array},<names>,<typeNames>,<newType>+ \textendash{} Cast data types of specified entities.
-    \item \verb|-pipe[=input][,output]| \textendash{} Use pipes for input and/or output.
+    \item \verb+-cast=<mode>,<columnNames>,<typeNames>,<newType>+ \textendash{} Cast the data types of the specified elements.  May be given more than once.
+    \begin{itemize}
+      \item \verb|<mode>| is \verb|column|, \verb|parameter|, or \verb|array|.
+      \item \verb|<columnNames>| is a name or a parenthesized, comma-separated list of names, which may contain wildcards.
+      \item \verb|<typeNames>| gives the current type of each name: \verb|short|, \verb|ushort|, \verb|long|, \verb|ulong|, \verb|long64|, \verb|ulong64|, \verb|float|, \verb|double|, \verb|longdouble|, \verb|enum|, \verb|string|, or \verb|*| for any type.  An element whose type does not match is not cast.  If fewer types than names are given, the last type is used for the remaining names.  Type names are not case-sensitive, here and in \verb|<newType>|; a name that is not one of these types is an error.
+      \item \verb|<newType>| is the new type: \verb|short|, \verb|ushort|, \verb|long|, \verb|ulong|, \verb|long64|, \verb|ulong64|, \verb|float|, \verb|double|, \verb|longdouble|, \verb|enum|, or \verb|string|.  The type \verb|string| is allowed only for enum elements, and \verb|enum| only for \verb|enum|, \verb|long|, and \verb|string| elements.  An enum element can be cast only to \verb|enum|, \verb|long|, or \verb|string|.  An unsupported cast to or from \verb|enum|, or to \verb|string|, is an error when the element is named exactly or its current type is given; when a wildcard name is used with the type \verb|*|, the element is skipped with a warning.  Other nonnumeric elements, such as strings cast to a numeric type, are skipped with a warning.
+    \end{itemize}
+    \item \verb+-enumValues=<column|parameter|array>,<name>,<code:label,...>+ \textendash{} Give the mapping for an element cast to \verb|enum|.  \verb|<name>| is the exact name of the element, and the mapping is a list of \verb|code:label| pairs with signed 32-bit codes and unique codes and labels.  Only the first two commas separate the fields; the rest of the option is the mapping, in which \verb|\,|, \verb|\:|, \verb|\\|, \verb|\"|, \verb|\n|, \verb|\r|, and \verb|\t| write a comma, colon, backslash, double quote, newline, carriage return, and tab in a label.  Quote the option to protect it from the shell.  Give the option once for each element cast to \verb|enum|.  It is an error to give it for an element that is not cast to \verb|enum| or that is not cast at all, or to give it twice for the same element.  When converting \verb|long| codes, every code must be in the mapping; when converting \verb|string| values or another enum, every label must be in the mapping.
+    \item \verb|-pipe=[<input>][,<output>]| \textendash{} Use pipes for input and/or output.
     \item \verb|-noWarnings| \textendash{} Suppress warning messages.
     \item \verb+-majorOrder=row|column+ \textendash{} Set column data ordering.
   \end{itemize}
@@ -31,6 +45,7 @@ sddscast [inputFile] [outputFile]
   \begin{itemize}
     \item \progref{sddsprocess}
     \item \progref{sddsconvert}
+    \item \progref{sddsmakedataset}
   \end{itemize}
   \item \textbf{author:} H. Shang, ANL/APS.
 \end{sddsprog}

@@ -1680,11 +1680,24 @@ static int setup_output_file(SDDS_DATASET *output, const char *outputFile, SDDS_
   return 1;
 }
 
-/** @brief Keep grouping values and copied codes compatible with the output's template definitions. */
-static int check_input_enum_definitions(SDDS_DATASET *input, SDDS_DATASET *templateInput, const OPTIONS *opts, const char *filename) {
+/**
+ * @brief Keep grouping values and copied codes compatible with the output's template definitions.
+ *
+ * A file may lack a -copy column: that matters only if one of its pages is used, which the caller checks.
+ *
+ * @param input Input file being read.
+ * @param templateInput First input file, whose definitions the output uses.
+ * @param opts Program options.
+ * @param filename Name of the input file, for messages.
+ * @param missingCopyColumn Receives the first -copy column the input lacks, or NULL.
+ * @return 1 if the definitions are compatible, 0 (after printing an error) if not.
+ */
+static int check_input_enum_definitions(SDDS_DATASET *input, SDDS_DATASET *templateInput, const OPTIONS *opts, const char *filename,
+                                        const char **missingCopyColumn) {
   int32_t inputIndex, templateIndex;
   long iStat;
 
+  *missingCopyColumn = NULL;
   inputIndex = SDDS_GetParameterIndex(input, opts->groupBy);
   templateIndex = SDDS_GetParameterIndex(templateInput, opts->groupBy);
   if (inputIndex < 0 || !SDDS_CheckEnumFieldCompatibility(templateInput, input, 1, templateIndex, inputIndex)) {
@@ -1698,7 +1711,12 @@ static int check_input_enum_definitions(SDDS_DATASET *input, SDDS_DATASET *templ
       continue;
     inputIndex = SDDS_GetColumnIndex(input, stat->sourceColumn);
     templateIndex = SDDS_GetColumnIndex(templateInput, stat->sourceColumn);
-    if (inputIndex < 0 || !SDDS_CheckEnumFieldCompatibility(templateInput, input, 0, templateIndex, inputIndex)) {
+    if (inputIndex < 0) {
+      if (!*missingCopyColumn)
+        *missingCopyColumn = stat->sourceColumn;
+      continue;
+    }
+    if (!SDDS_CheckEnumFieldCompatibility(templateInput, input, 0, templateIndex, inputIndex)) {
       fprintf(stderr, "error: incompatible copy column %s in %s\n", stat->sourceColumn, filename);
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
       return 0;
@@ -1711,6 +1729,7 @@ static int read_input_file(const char *filename, const OPTIONS *opts, GROUP_LIST
   SDDS_DATASET input;
   int pageCode;
   STRING_LIST seen;
+  const char *missingCopyColumn;
 
   memset(&seen, 0, sizeof(seen));
   if (opts->verbose)
@@ -1720,7 +1739,7 @@ static int read_input_file(const char *filename, const OPTIONS *opts, GROUP_LIST
     string_list_clear(&seen);
     return 0;
   }
-  if (!check_input_enum_definitions(&input, templateInput, opts, filename)) {
+  if (!check_input_enum_definitions(&input, templateInput, opts, filename, &missingCopyColumn)) {
     SDDS_Terminate(&input);
     string_list_clear(&seen);
     return 0;
@@ -1774,6 +1793,15 @@ static int read_input_file(const char *filename, const OPTIONS *opts, GROUP_LIST
       group->zeroRowPages++;
       free(groupName);
       continue;
+    }
+    if (missingCopyColumn) {
+      /* Pages excluded by -groupValue or with no rows do not need the column; this one does. */
+      fprintf(stderr, "error: copy column %s is missing from %s, which has data for %s %s\n",
+              missingCopyColumn, filename, opts->groupBy, groupName);
+      free(groupName);
+      SDDS_Terminate(&input);
+      string_list_clear(&seen);
+      return 0;
     }
 
     rowData = get_row_accumulator(group, opts, rows);

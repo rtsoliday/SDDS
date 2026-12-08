@@ -36,8 +36,10 @@
  *   - `array`: Casts data types of specified arrays.
  * - `<columnNames>`: Comma-separated list of entity names. Supports wildcards (`*`) for pattern matching.
  * - `<typeNames>`: Comma-separated list of current data types corresponding to the entity names. If fewer types are provided than names, the last type is reused.
+ *   `*` matches any type.
  * - `<newType>`: The target data type for casting. Supported types are:
  *   - `long`, `ulong`, `long64`, `ulong64`, `short`, `ushort`, `longdouble`, `double`, `float`.
+ * - Type names are not case-sensitive.  A type name that is not an SDDS type is an error.
  *
  * @copyright
  *   - (c) 2002 The University of Chicago, as Operator of Argonne National Laboratory.
@@ -205,6 +207,7 @@ void process_cast_parameters(SDDS_DATASET *SDDS_input, CAST_NAME *parameter_cast
 void process_cast_arrays(SDDS_DATASET *SDDS_input, CAST_NAME *array_cast, CAST_REQUEST *array_request, long array_requests, long noWarnings);
 long add_casts(char *old_type, long sdds_type, CAST_NAME *cast_name, char *add_name, char *new_type, long index, long noWarnings, long exactName);
 void cleanUpCast(CAST_NAME *cast_name);
+static void checkSourceTypeNames(char *typeNames);
 
 int main(int argc, char **argv) {
   SDDS_DATASET SDDS_input, SDDS_output;
@@ -290,9 +293,13 @@ int main(int argc, char **argv) {
       case SET_CAST:
         if (s_arg[i_arg].n_items != 5)
           SDDS_Bomb("invalid -cast syntax");
+        /* SDDS type names are lowercase; accept them in any case, everywhere they are used. */
+        str_tolower(s_arg[i_arg].list[3]);
+        str_tolower(s_arg[i_arg].list[4]);
         if (match_string(s_arg[i_arg].list[4], types, TYPES, MATCH_WHOLE_STRING) < 0) {
           SDDS_Bomb("Invalid target type; enum conversions support enum, long and string.");
         }
+        checkSourceTypeNames(s_arg[i_arg].list[3]);
         switch (match_string(s_arg[i_arg].list[1], mode_name, MODES, 0)) {
         case COLUMN_MODE:
           col_request = SDDS_Realloc(col_request, sizeof(*col_request) * (col_requests + 1));
@@ -404,6 +411,38 @@ int main(int argc, char **argv) {
 
   free_scanargs(&s_arg, argc);
   return EXIT_SUCCESS;
+}
+
+/**
+ * @brief Check the comma-separated source type names of a -cast option.
+ *
+ * Each name must be `*` or an SDDS type name (already converted to lowercase); otherwise the
+ * program exits with an error, because such a name could never match.
+ *
+ * @param typeNames The <typeNames> field of -cast.
+ */
+static void checkSourceTypeNames(char *typeNames) {
+  char *copy = NULL, *name, *next, *message;
+  long names = 0;
+
+  if (!SDDS_CopyString(&copy, typeNames))
+    SDDS_Bomb("memory allocation failure");
+  for (name = copy; name; name = next) {
+    if ((next = strchr(name, ',')))
+      *next++ = 0;
+    if (!*name)
+      continue;
+    names++;
+    if (strcmp(name, "*") && !SDDS_IdentifyType(name)) {
+      if (!(message = malloc(strlen(name) + 50)))
+        SDDS_Bomb("memory allocation failure");
+      sprintf(message, "Invalid source type \"%s\" for -cast", name);
+      SDDS_Bomb(message);
+    }
+  }
+  free(copy);
+  if (!names)
+    SDDS_Bomb("invalid -cast syntax: no source type given");
 }
 
 void cleanUpCast(CAST_NAME *cast_name) {
@@ -705,6 +744,8 @@ long add_casts(char *old_type, long sdds_type, CAST_NAME *cast_name, char *add_n
   {
     int32_t target = SDDS_IdentifyType(new_type);
     const char *problem = NULL;
+    if (!target)
+      SDDS_Bomb("Invalid target type for -cast");
     if (sdds_type == SDDS_ENUM || target == SDDS_ENUM) {
       if (!((sdds_type == SDDS_ENUM && (target == SDDS_ENUM || target == SDDS_LONG || target == SDDS_STRING)) ||
             (target == SDDS_ENUM && (sdds_type == SDDS_LONG || sdds_type == SDDS_STRING))))

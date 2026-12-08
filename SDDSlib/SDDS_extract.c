@@ -2869,7 +2869,18 @@ char *SDDS_GetParameterAsString(SDDS_DATASET *SDDS_dataset, char *parameter_name
     const char *label = type == SDDS_ENUM ?
       SDDS_EnumCodeToLabel(SDDS_dataset->layout.parameter_definition[index].enum_definition, *(int32_t *)value) :
       *(char **)value;
-    if (!label || !SDDS_CopyString(&parValue, label)) return NULL;
+    if (!label) {
+      snprintf(buffer, sizeof(buffer), type == SDDS_ENUM ?
+               "Unable to get parameter value--enum parameter %.800s has an unmapped code (SDDS_GetParameterAsString)" :
+               "Unable to get parameter value--string parameter %.800s has no value (SDDS_GetParameterAsString)",
+               parameter_name);
+      SDDS_SetError(buffer);
+      return NULL;
+    }
+    if (!SDDS_CopyString(&parValue, label)) {
+      SDDS_SetError("Unable to get parameter value--allocation failure (SDDS_GetParameterAsString)");
+      return NULL;
+    }
     if (memory) *memory = parValue;
     return parValue;
   }

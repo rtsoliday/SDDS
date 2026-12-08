@@ -77,6 +77,8 @@ Their arguments follow the corresponding primitive definers, replacing `type`
 with the logical dictionary string. Use a NULL `format_string` and zero
 `field_length`. Fixed enum parameters take a decimal code string. Existing
 primitive definers reject `SDDS_ENUM` and direct callers to these functions.
+Neither library writes `field_length` to a header, for any type: their ASCII
+data is always free-format, and a declared width would make readers split it.
 
 ```c
 SDDS_DefineEnumColumn(&dataset, "state", NULL, NULL, NULL, NULL,

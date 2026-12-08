@@ -2570,6 +2570,122 @@ public:
     require(failures == 0, "release audit editor regressions");
   }
 
+  /** Release audit F-034: saves keep unedited fixed values, and Undo can return to the saved state. */
+  static void releaseAuditSaveState(const QString &root) {
+    int failures = 0;
+    auto check = [&](bool ok, const char *label) {
+      fprintf(stdout, "%s %s\n", ok ? "PASS" : "FAIL", label);
+      if (!ok)
+        ++failures;
+    };
+    const QString fixed = root + "/fixed-as-written.sdds";
+    putFile(fixed, "SDDS1\n&parameter name=S, type=string, fixed_value=\"hello world\" &end\n"
+                   "&parameter name=D, type=double, fixed_value=1.250 &end\n"
+                   "&parameter name=L, type=long, fixed_value=+7 &end\n"
+                   "&parameter name=Q, type=string, fixed_value=\"say \\\"hi\\\" now\" &end\n"
+                   "&parameter name=P, type=double &end\n"
+                   "&column name=x, type=double &end\n&data mode=ascii &end\n2.5\n2\n1\n2\n");
+    for (bool ascii : {true, false}) {
+      SDDSEditor editor;
+      require(editor.loadFile(fixed), "load fixed values written by hand");
+      editor.asciiBtn->setChecked(ascii);
+      editor.binaryBtn->setChecked(!ascii);
+      const QString saved = root + (ascii ? "/fixed-as-written-ascii.sdds" : "/fixed-as-written-binary.sdds");
+      const bool ok = editor.writeFile(saved);
+      const QByteArray contents = ok ? readFile(saved) : QByteArray();
+      check(ok && contents.contains("fixed_value=\"hello world\"") && contents.contains("fixed_value=1.250") &&
+                contents.contains("fixed_value=+7") && !contents.contains("hello\\040world"),
+            ascii ? "an ASCII save without edits keeps fixed values as written"
+                  : "a binary save without edits keeps fixed values as written");
+      SDDSEditor reloaded;
+      check(ok && reloaded.loadFile(saved) && reloaded.pages[0].parameters[0] == "hello world" &&
+                reloaded.pages[0].parameters[3] == "say \"hi\" now",
+            "fixed values with spaces and double quotes keep their meaning when saved without edits");
+      check(QByteArray(editor.dataset.layout.parameter_definition[0].fixed_value) == "hello world" &&
+                QByteArray(editor.dataset.layout.parameter_definition[1].fixed_value) == "1.250",
+            "saving leaves the stored fixed text alone");
+    }
+    {
+      SDDSEditor editor;
+      require(editor.loadFile(fixed), "load fixed values to edit");
+      check(applyCellEditWithUndo(editor.undoStack, editor.paramModel, editor.paramModel->index(0, 0), "hello there") &&
+                applyCellEditWithUndo(editor.undoStack, editor.paramModel, editor.paramModel->index(1, 0), "2.5"),
+            "edit fixed string and double values");
+      const QString edited = root + "/fixed-edited.sdds";
+      SDDSEditor loaded;
+      check(editor.writeFile(edited) && loaded.loadFile(edited) &&
+                loaded.pages[0].parameters[0] == "hello there" && loaded.pages[0].parameters[1] == "2.5" &&
+                loaded.pages[0].parameters[2] == "7",
+            "edited fixed values are still saved");
+      editor.undoStack->undo();
+      editor.undoStack->undo();
+      const QString reverted = root + "/fixed-reverted.sdds";
+      SDDSEditor reloaded;
+      check(editor.writeFile(reverted) && reloaded.loadFile(reverted) &&
+                reloaded.pages[0].parameters[0] == "hello world" && reloaded.pages[0].parameters[1] == "1.25",
+            "undone fixed value edits are saved");
+    }
+
+    const QString plain = root + "/clean-state.sdds";
+    putFile(plain, "SDDS1\n&column name=x, type=double &end\n&data mode=ascii &end\n3\n3\n1\n2\n");
+    auto shownModified = [](SDDSEditor &editor) {
+      return editor.windowTitle().endsWith(" *") && editor.modifiedLabel->property("modified").toBool();
+    };
+    {
+      SDDSEditor editor;
+      require(editor.loadFile(plain), "load the clean-state fixture");
+      check(!editor.dirty && !shownModified(editor), "a loaded document is unmodified");
+      const QModelIndex cell = editor.columnModel->index(0, 0);
+      require(applyCellEditWithUndo(editor.undoStack, editor.columnModel, cell, "9"), "edit a cell");
+      check(editor.dirty && shownModified(editor), "an edit marks the document modified");
+      editor.undoStack->undo();
+      check(!editor.dirty && !shownModified(editor), "undoing back to the loaded state clears Modified");
+      editor.undoStack->redo();
+      check(editor.dirty, "redo marks the document modified again");
+      require(editor.writeFile(root + "/clean-state-saved.sdds"), "save the edit");
+      check(!editor.dirty && !shownModified(editor), "saving clears Modified");
+      editor.undoStack->undo();
+      check(editor.dirty && shownModified(editor), "undoing past the saved state marks the document modified");
+      editor.undoStack->redo();
+      check(!editor.dirty && !shownModified(editor), "redoing back to the saved state clears Modified");
+      editor.sortColumn(0, Qt::AscendingOrder);
+      check(editor.dirty && editor.undoStack->canUndo(), "a structural edit marks the document modified");
+      editor.undoStack->undo();
+      check(!editor.dirty, "undoing a structural edit back to the saved state clears Modified");
+      editor.undoStack->undo();
+      require(applyCellEditWithUndo(editor.undoStack, editor.columnModel, cell, "5"), "edit after undoing past the save");
+      editor.undoStack->undo();
+      editor.undoStack->undo();
+      check(editor.dirty, "the saved state cannot be reached once its redo history is replaced");
+      require(editor.writeFile(root + "/clean-state-saved.sdds"), "save again");
+
+      editor.binaryBtn->click();
+      check(editor.dirty && !editor.asciiSave, "choosing another save format marks the document modified");
+      require(applyCellEditWithUndo(editor.undoStack, editor.columnModel, cell, "8"), "edit after the format change");
+      editor.undoStack->undo();
+      check(editor.dirty, "undo does not clear Modified while a save-format change is unsaved");
+      require(editor.writeFile(root + "/clean-state-binary.sdds"), "save in the new format");
+      check(!editor.dirty, "saving clears the save-format change");
+    }
+    {
+      const QString pages = root + "/clean-state-pages.sdds";
+      putFile(pages, "SDDS1\n&column name=x, type=double &end\n&data mode=ascii &end\n1\n1\n1\n2\n");
+      SDDSEditor editor;
+      require(editor.loadFile(pages), "load the two-page fixture");
+      require(applyCellEditWithUndo(editor.undoStack, editor.columnModel, editor.columnModel->index(0, 0), "9"),
+              "edit the first page");
+      editor.pageCombo->setCurrentIndex(1);
+      check(editor.currentPage == 1 && editor.dirty && !editor.undoStack->canUndo(),
+            "switching pages keeps the edit but not its undo history");
+      require(applyCellEditWithUndo(editor.undoStack, editor.columnModel, editor.columnModel->index(0, 0), "7"),
+              "edit the second page");
+      editor.undoStack->undo();
+      check(editor.dirty && editor.pages[0].columns[0][0] == "9",
+            "an edit that can no longer be undone keeps the document modified");
+    }
+    require(failures == 0, "release audit save-state regressions");
+  }
+
   /** Reproduce data-loss cases across formulas, clipboard, export and pending undo. */
   static void dataPreservation(const QString &root) {
     int failures = 0;
@@ -6136,6 +6252,7 @@ int main(int argc, char **argv) {
   SDDSEditorTests::multilineSave(artifacts.path());
   SDDSEditorTests::additionalBugFixes();
   SDDSEditorTests::releaseAuditSaves(artifacts.path());
+  SDDSEditorTests::releaseAuditSaveState(artifacts.path());
   SDDSEditorTests::dataPreservation(artifacts.path());
   SDDSEditorTests::editingSafety(artifacts.path());
   SDDSEditorTests::panelSizing(artifacts.path());

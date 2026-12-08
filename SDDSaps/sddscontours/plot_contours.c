@@ -204,7 +204,38 @@ void go_plot_contours(
         time_date_stamp();
 
     }
-    
+
+/**
+ * @brief Level spacing to use for labels when all contour levels are equal.
+ *
+ * label_contours() searches within twice the level spacing of each level for a
+ * label position, so a single level needs a nonzero substitute.  This is the
+ * spacing of the default ten levels over the range of the finite data.
+ *
+ * @param data The contoured values, data[ix][iy].
+ * @param nx Number of points along x.
+ * @param ny Number of points along y.
+ * @return A tenth of the data range, or 1 if the data are constant or not finite.
+ */
+static double single_level_spacing(double **data, long nx, long ny)
+{
+    long ix, iy;
+    double lowest = DBL_MAX, highest = -DBL_MAX;
+
+    for (ix=0; ix<nx; ix++)
+        for (iy=0; iy<ny; iy++) {
+            if (!isfinite(data[ix][iy]))
+                continue;
+            if (data[ix][iy]<lowest)
+                lowest = data[ix][iy];
+            if (data[ix][iy]>highest)
+                highest = data[ix][iy];
+            }
+    if (highest>lowest && isfinite(highest-lowest))
+        return (highest-lowest)/10;
+    return 1;
+    }
+
 void label_contours(
     double **data,
     long nx,
@@ -222,7 +253,7 @@ void label_contours(
 {
     register long i;
     char s[100], format[100];
-    double max_contour, min_contour, value;
+    double max_contour, min_contour, value, spacing;
     long label_mode = 0;
 
     if (label_interval==0)
@@ -243,7 +274,11 @@ void label_contours(
             min_contour = value;
         }
 
-    value = fabs((max_contour-min_contour)/n_contours);
+    spacing = fabs((max_contour-min_contour)/n_contours);
+    if (spacing==0 && n_contours>0)
+        /* One level (or identical ones) has no spacing, and a zero tolerance finds no label position */
+        spacing = single_level_spacing(data, nx, ny);
+    value = spacing;
     if (label_format)
         snprintf(format, sizeof(format), "%s", label_format);
     else if (value>1e3 || value<1e-2)
@@ -258,7 +293,7 @@ void label_contours(
     for (i=label_offset; i<n_contours; i+=label_interval) {
         snprintf(s, sizeof(s), format, value=contour_level[i]);
         label_contour(data, nx, ny, (double)value, s, xmin, dx, ymin, dy,
-                2*(double)((max_contour-min_contour)/n_contours), label_mode);
+                2*spacing, label_mode);
         }
 
     vertical_print(0);

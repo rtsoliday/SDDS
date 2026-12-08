@@ -106,6 +106,18 @@ static int32_t synchronizeEnums(SDDS_DATASET *dataset, int install) {
 int32_t SDDS_MPI_BroadcastEnums(SDDS_DATASET *dataset) { return synchronizeEnums(dataset, 1); }
 /** @brief Require compatible dictionaries on every output rank. */
 int32_t SDDS_MPI_CheckEnumLayout(SDDS_DATASET *dataset) { return synchronizeEnums(dataset, 0); }
+
+/** @brief Report whether the layout has any enum column, parameter or array. */
+static int32_t layoutHasEnums(SDDS_DATASET *dataset) {
+  int32_t i;
+  for (i = 0; i < dataset->layout.n_columns; i++)
+    if (dataset->layout.column_definition[i].type == SDDS_ENUM) return 1;
+  for (i = 0; i < dataset->layout.n_parameters; i++)
+    if (dataset->layout.parameter_definition[i].type == SDDS_ENUM) return 1;
+  for (i = 0; i < dataset->layout.n_arrays; i++)
+    if (dataset->layout.array_definition[i].type == SDDS_ENUM) return 1;
+  return 0;
+}
 /** @brief Validate local input or output enums and the title data used by this rank. */
 static int32_t validateMPIEnumPage(SDDS_DATASET *dataset, int32_t inputPage) {
   SDDS_DATASET page = *dataset;
@@ -129,8 +141,28 @@ static int32_t validateMPIEnumPage(SDDS_DATASET *dataset, int32_t inputPage) {
 /** @brief Validate every enum used by the MPI page writer. */
 int32_t SDDS_MPI_ValidateEnumPage(SDDS_DATASET *dataset) { return validateMPIEnumPage(dataset, 0); }
 
-/** @brief Validate input enums without requiring values for output-only definitions. */
-int32_t SDDS_MPI_ValidateEnumReadPage(SDDS_DATASET *dataset) { return validateMPIEnumPage(dataset, 1); }
+/**
+ * @brief Run the enum checks of one MPI page write.
+ * @details SDDS_MPI_WriteLayout() compares every rank's element types collectively
+ * (whether or not they include enums), and types cannot change once the layout is
+ * written. Every rank therefore sees the same answer from layoutHasEnums(), and a
+ * layout without enums skips the dictionary and page collectives on all ranks alike.
+ * @return 1 if the page may be written, otherwise 0 on every rank.
+ */
+int32_t SDDS_MPI_CheckEnumPage(SDDS_DATASET *dataset) {
+  if (!layoutHasEnums(dataset)) return 1;
+  return SDDS_MPI_CheckEnumLayout(dataset) && SDDS_MPI_ValidateEnumPage(dataset);
+}
+
+/**
+ * @brief Validate input enums without requiring values for output-only definitions.
+ * @details Every rank holds the same input layout (read from the same header or
+ * broadcast from rank 0), so a layout without enums skips the reduction on all ranks.
+ */
+int32_t SDDS_MPI_ValidateEnumReadPage(SDDS_DATASET *dataset) {
+  if (!layoutHasEnums(dataset)) return 1;
+  return validateMPIEnumPage(dataset, 1);
+}
 
 /** @brief Broadcast a bounded nullable string or complete SDDS6 command. */
 static int32_t broadcastPayload(SDDS_DATASET *dataset, char **payload, int nullable) {

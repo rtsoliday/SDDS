@@ -755,6 +755,38 @@ static QString fixedValueForDisplay(const PARAMETER_DEFINITION &definition) {
   return result;
 }
 
+/**
+ * Whether a stored fixed value can be written back as it is for @p text: it decodes, as the
+ * reader decodes it, to the value a loaded document shows, and it has no byte the header
+ * writers would alter (the SDDS1-5 writer adds a backslash before a double quote, and a
+ * reader would not restore it) or that fixedValueForDefinition escapes as unsafe in a header.
+ * Keeping such a value leaves the file as it was written; re-encoding it would change it
+ * although nothing was edited (a string "hello world" would be saved as hello\040world,
+ * a double 1.250 as 1.25).
+ */
+static bool fixedValueCanBeKept(const PARAMETER_DEFINITION &definition, const QString &text) {
+  if (!definition.fixed_value)
+    return false;
+  for (const char *byte = definition.fixed_value; *byte; ++byte)
+    if (*byte == '"' || static_cast<unsigned char>(*byte) < 32 || static_cast<unsigned char>(*byte) == 127)
+      return false;
+  union {
+    long double longDouble;
+    double real;
+    int64_t integer;
+    char *string;
+    char character;
+  } value;
+  memset(&value, 0, sizeof(value));
+  QByteArray encoded(definition.fixed_value);
+  if (!SDDS_ScanData(encoded.data(), definition.type, 0, &value, 0, 1))
+    return false;
+  const QString stored = sddsValueToString(&value, 0, definition.type, definition.enum_definition);
+  if (definition.type == SDDS_STRING)
+    free(value.string);
+  return stored == text;
+}
+
 /** Treat absent and empty optional metadata identically when checking for a real edit. */
 static bool definitionTextMatches(const char *stored, const QString &text) {
   return QString::fromLocal8Bit(stored ? stored : "") == text;
@@ -2700,6 +2732,9 @@ private:
     editor->applyingStructuralUndo = false;
     if (ok)
       editor->markDirty();
+    else
+      // The stack still moves to the next state; reaching the saved one must not report Saved.
+      editor->markUnrecordedChange();
   }
 
   SDDSEditor *editor;
@@ -2716,8 +2751,11 @@ void pushStructuralUndoCommand(SDDSEditor *editor,
   // Deleted, retyped or renamed columns must not leave settings for a later column of that name.
   pruneColumnTimeDisplayModes(editor->columnModel);
   StructuralSnapshot after;
-  if (!captureStructuralSnapshot(editor, &after))
+  if (!captureStructuralSnapshot(editor, &after)) {
+    // The change is applied but cannot be undone; keep it modified until saved.
+    editor->markUnrecordedChange();
     return;
+  }
   editor->undoStack->push(new StructuralChangeCommand(editor,
                                                       std::move(before),
                                                       std::move(after),
@@ -5620,12 +5658,12 @@ SDDSEditor::SDDSEditor(bool darkPalette, QWidget *parent)
   connect(asciiBtn, &QToolButton::clicked, this, [this]() {
     asciiSave = true;
     if (datasetLoaded)
-      markDirty();
+      markUnrecordedChange();
   });
   connect(binaryBtn, &QToolButton::clicked, this, [this]() {
     asciiSave = false;
     if (datasetLoaded)
-      markDirty();
+      markUnrecordedChange();
   });
 
   QFont tableFont = preferredTableFont();
@@ -6073,6 +6111,7 @@ SDDSEditor::SDDSEditor(bool darkPalette, QWidget *parent)
   connect(undoStack, &QUndoStack::canUndoChanged, undoAct, &QAction::setEnabled);
   connect(undoStack, &QUndoStack::canRedoChanged, redoAct, &QAction::setEnabled);
   connect(undoStack, &QUndoStack::indexChanged, this, [this](int) { updateStatusBar(); });
+  connect(undoStack, &QUndoStack::cleanChanged, this, [this](bool clean) { undoCleanChanged(clean); });
   editMenu->addSeparator();
   QMenu *paramMenu = editMenu->addMenu(tr("Parameter"));
   QAction *paramAttr = paramMenu->addAction(tr("Attributes"));
@@ -7084,6 +7123,50 @@ void SDDSEditor::markDirty() {
   if (updatingModels)
     return;
   dirty = true;
+  updateWindowTitle();
+}
+
+/**
+ * @brief Mark a change that is not on the undo stack, such as the save format or a new document.
+ *
+ * Undoing other edits back to the saved state does not revert such a change, so the
+ * document stays modified until it is saved or another file is loaded.
+ */
+void SDDSEditor::markUnrecordedChange() {
+  if (updatingModels)
+    return;
+  unrecordedChanges = true;
+  markDirty();
+}
+
+/** @brief Record that the document matches its file: the undo stack's current state is clean. */
+void SDDSEditor::markClean() {
+  unrecordedChanges = false;
+  undoStack->setClean();
+  dirty = false;
+  updateWindowTitle();
+}
+
+/**
+ * @brief Drive the modified flag from the undo stack's clean state.
+ *
+ * Undo or Redo back to the saved state clears the flag unless a change that bypassed the
+ * stack is pending.  QUndoStack::clear() also reports a clean stack, but it discards the
+ * history without reverting anything (it then holds no commands); edits made before it can
+ * no longer be undone, so they are kept as unrecorded changes.
+ *
+ * @param clean Whether the undo stack is at its clean index.
+ */
+void SDDSEditor::undoCleanChanged(bool clean) {
+  if (clean && undoStack->count() == 0) {
+    if (dirty)
+      unrecordedChanges = true;
+    return;
+  }
+  const bool modified = !clean || unrecordedChanges;
+  if (modified == dirty)
+    return;
+  dirty = modified;
   updateWindowTitle();
 }
 
@@ -8257,7 +8340,8 @@ void SDDSEditor::newFile() {
   outlineFilter->clear();
   columnSearchEdit->clear();
   populateModels();
-  markDirty();
+  // A new document has never been saved, so undoing its edits leaves it modified.
+  markUnrecordedChange();
   message(tr("Created a new document. Save to choose its filename."));
 }
 
@@ -8468,7 +8552,7 @@ bool SDDSEditor::loadFile(const QString &path) {
   currentPage = 0;
   loadPage(1);
   currentFilename = path;
-  dirty = false;
+  markClean();
   message(tr("Loaded %1").arg(path));
   updateWindowTitle();
 
@@ -8769,8 +8853,7 @@ bool SDDSEditor::writeFile(const QString &path) {
       return false;
     }
   }
-  dirty = false;
-  updateWindowTitle();
+  markClean();
   reportSaved(finalPath);
   return true;
 }
@@ -10503,7 +10586,8 @@ void SDDSEditor::commitModels() {
         continue;
       const QString fixedValue = def->type == SDDS_ENUM ? QString::number(enumCode)
                                                        : fixedValueForDefinition(val, def->type);
-      if (savedDef && QString::fromLocal8Bit(def->fixed_value) != fixedValue) {
+      if (savedDef && QString::fromLocal8Bit(def->fixed_value) != fixedValue &&
+          !fixedValueCanBeKept(*def, val)) {
         if (!replaceSharedLayoutString(&def->fixed_value,
                                        &savedDef->fixed_value,
                                        fixedValue, false)) {

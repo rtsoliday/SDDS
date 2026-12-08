@@ -41,6 +41,18 @@
 #endif
 
 double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder);
+static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
+static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
+
+/** @brief Free the per-column sparse-statistics buffers of a page read. */
+static void freeStatisticsBuffers(void **statData, int64_t columns) {
+  int64_t i;
+  if (!statData)
+    return;
+  for (i = 0; i < columns; i++)
+    free(statData[i]);
+  free(statData);
+}
 
 static MDB_THREAD_LOCK defaultIOBufferSizeLock = MDB_THREAD_LOCK_INITIALIZER;
 static int32_t defaultIOBufferSize = SDDS_FILEBUFFER_SIZE;
@@ -2243,6 +2255,7 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
   SDDS_FILEBUFFER *fBuffer;
   void **statData=NULL;
   double statResult;
+  int32_t invalidEnum = 0;
 
   if (SDDS_dataset->autoRecovered)
     return -1;
@@ -2514,9 +2527,9 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
   }
   if ((sparse_interval <= 1) && (sparse_offset == 0)) {
     for (j = 0; j < n_rows; j++) {
-      if (!SDDS_ReadBinaryRow(SDDS_dataset, j, 0)) {
+      if (!readBinaryRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
         SDDS_dataset->n_rows = j;
-        if (SDDS_dataset->autoRecover) {
+        if (SDDS_dataset->autoRecover && !invalidEnum) {
 #if defined(DEBUG)
           fprintf(stderr, "Doing auto-read recovery\n");
 #endif
@@ -2533,9 +2546,9 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
     return (SDDS_dataset->page_number);
   } else {
     for (j = 0; j < sparse_offset; j++) {
-      if (!SDDS_ReadBinaryRow(SDDS_dataset, 0, 1)) {
+      if (!readBinaryRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
         SDDS_dataset->n_rows = 0;
-        if (SDDS_dataset->autoRecover) {
+        if (SDDS_dataset->autoRecover && !invalidEnum) {
           SDDS_dataset->autoRecovered = 1;
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
@@ -2556,9 +2569,10 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
         }
       }
       for (j = k = 0; j < n_rows; j++) {
-        if (!SDDS_ReadBinaryRow(SDDS_dataset, k, 0)) {
+        if (!readBinaryRow(SDDS_dataset, k, 0, j + sparse_offset, &invalidEnum)) {
           SDDS_dataset->n_rows = k;
-          if (SDDS_dataset->autoRecover) {
+          freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
+          if (SDDS_dataset->autoRecover && !invalidEnum) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
             return (SDDS_dataset->page_number);
@@ -2618,9 +2632,9 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
       free(statData);
     } else {
       for (j = k = 0; j < n_rows; j++) {
-        if (!SDDS_ReadBinaryRow(SDDS_dataset, k, mod = j % sparse_interval)) {
+        if (!readBinaryRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
           SDDS_dataset->n_rows = k;
-          if (SDDS_dataset->autoRecover) {
+          if (SDDS_dataset->autoRecover && !invalidEnum) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
             return (SDDS_dataset->page_number);
@@ -2828,26 +2842,17 @@ char *SDDS_ReadGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t s
 #endif
 
 /**
- * @brief Reads a binary row from the specified SDDS dataset.
+ * @brief Read and check an enum code even when its row is discarded.
  *
- * This function reads a single row of data from the given SDDS dataset. Depending on the dataset's configuration,
- * it handles uncompressed, LZMA-compressed, or GZIP-compressed files. For each column in the dataset, the function
- * reads the appropriate data type. If a column is of type string, it reads the string using the corresponding
- * string reading function. If the 'skip' parameter is set, the function skips reading the data without storing it.
- *
- * @param[in,out] SDDS_dataset Pointer to the SDDS_DATASET structure representing the dataset to read from.
- * @param[in] row The row number to read. Must be within the allocated range of rows in the dataset.
- * @param[in] skip If non-zero, the function skips reading the data for each column without storing it.
- *
- * @return int32_t Returns 1 on successful reading of the row, or 0 if an error occurred.
- * @retval 1 The row was successfully read and stored (or skipped).
- * @retval 0 An error occurred during reading, such as I/O errors or memory allocation failures.
- *
- * @note This function may modify the dataset's data structures by allocating memory for string columns.
- *       Ensure that the dataset is properly initialized and that memory is managed appropriately.
+ * @param dataset The dataset being read.
+ * @param column The enum column.
+ * @param row The row in memory that receives the code.
+ * @param skip Nonzero to check the code without storing it.
+ * @param fileRow The index of the row in the page, reported when the code is unmapped.
+ * @param invalidEnum Set to 1 when the code is unmapped; may be NULL.
+ * @return 1 on success, 0 on a read failure or an unmapped code.
  */
-/** @brief Read and check an enum code even when its row is discarded. */
-static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, int32_t skip) {
+static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
   SDDS_LAYOUT *layout = &dataset->layout;
   int32_t raw, code, ok;
 #if defined(zLib)
@@ -2862,8 +2867,9 @@ static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, 
   if (!ok) return 0;
   code = raw;
   if (dataset->swapByteOrder) SDDS_SwapLong(&code);
-  if (!SDDS_ValidateEnumData(layout->column_definition[column].enum_definition, &code, 1)) {
-    dataset->autoRecover = 0;
+  if (!SDDS_ValidateEnumDataAt(layout->column_definition[column].enum_definition, &code, 1, fileRow)) {
+    /* Corrupt data, not truncation: the page reader must not auto-recover from it. */
+    if (invalidEnum) *invalidEnum = 1;
     SDDS_SetError("Invalid enum in binary column, including discarded rows");
     return 0;
   }
@@ -2871,7 +2877,17 @@ static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, 
   return 1;
 }
 
-int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
+/**
+ * @brief Reads one native binary row, reporting unmapped enum codes separately.
+ *
+ * @param SDDS_dataset The dataset being read.
+ * @param row The row in memory that receives the values.
+ * @param skip Nonzero to read and check the row without storing it.
+ * @param fileRow The index of the row in the page, reported for an unmapped enum code.
+ * @param invalidEnum Set to 1 when the row holds an unmapped enum code; may be NULL.
+ * @return 1 on success, 0 on failure.
+ */
+static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
   int64_t i, type, size;
   SDDS_LAYOUT *layout;
 #if defined(zLib)
@@ -2894,7 +2910,7 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
         continue;
       type = layout->column_definition[i].type;
       if (type == SDDS_ENUM) {
-        if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+        if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
         continue;
       }
       if (type == SDDS_STRING) {
@@ -2928,7 +2944,7 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
           continue;
         type = layout->column_definition[i].type;
         if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
           continue;
         }
         if (type == SDDS_STRING) {
@@ -2960,7 +2976,7 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
           continue;
         type = layout->column_definition[i].type;
         if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
           continue;
         }
         if (type == SDDS_STRING) {
@@ -2993,6 +3009,29 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
 }
 
 /**
+ * @brief Reads a binary row from the specified SDDS dataset.
+ *
+ * This function reads a single row of data from the given SDDS dataset. Depending on the dataset's configuration,
+ * it handles uncompressed, LZMA-compressed, or GZIP-compressed files. For each column in the dataset, the function
+ * reads the appropriate data type. If a column is of type string, it reads the string using the corresponding
+ * string reading function. If the 'skip' parameter is set, the function skips reading the data without storing it.
+ *
+ * @param[in,out] SDDS_dataset Pointer to the SDDS_DATASET structure representing the dataset to read from.
+ * @param[in] row The row number to read. Must be within the allocated range of rows in the dataset.
+ * @param[in] skip If non-zero, the function skips reading the data for each column without storing it.
+ *
+ * @return int32_t Returns 1 on successful reading of the row, or 0 if an error occurred.
+ * @retval 1 The row was successfully read and stored (or skipped).
+ * @retval 0 An error occurred during reading, such as I/O errors or memory allocation failures.
+ *
+ * @note This function may modify the dataset's data structures by allocating memory for string columns.
+ *       Ensure that the dataset is properly initialized and that memory is managed appropriately.
+ */
+int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
+  return readBinaryRow(SDDS_dataset, row, skip, row, NULL);
+}
+
+/**
  * @brief Reads new binary rows from the SDDS dataset.
  *
  * This function updates the SDDS dataset by reading any new rows that have been added to the underlying file
@@ -3014,7 +3053,7 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
  */
 int32_t SDDS_ReadNewBinaryRows(SDDS_DATASET *SDDS_dataset) {
   int64_t row, offset, newRows = 0;
-  int32_t rowsPresent32;
+  int32_t rowsPresent32, invalidEnum = 0;
   int64_t rowsPresent;
 
 #if SDDS_MPI_IO
@@ -3088,8 +3127,8 @@ int32_t SDDS_ReadNewBinaryRows(SDDS_DATASET *SDDS_dataset) {
   }
 
   for (row = SDDS_dataset->n_rows; row < rowsPresent; row++) {
-    if (!SDDS_ReadBinaryRow(SDDS_dataset, row, 0)) {
-      if (SDDS_dataset->autoRecover) {
+    if (!readBinaryRow(SDDS_dataset, row, 0, row, &invalidEnum)) {
+      if (SDDS_dataset->autoRecover && !invalidEnum) {
         row--;
         SDDS_dataset->autoRecovered = 1;
         SDDS_ClearErrors();
@@ -3274,10 +3313,8 @@ int32_t SDDS_ReadBinaryArrays(SDDS_DATASET *SDDS_dataset) {
   }
   for (i = 0; i < layout->n_arrays; i++) {
     array = SDDS_dataset->array + i;
-    if (array->definition && !SDDS_FreeArrayDefinition(array->definition)) {
-      SDDS_SetError("Unable to get array--array definition corrupted (SDDS_ReadBinaryArrays)");
-      return (0);
-    }
+    /* SDDS_SetArray() may have pointed this array at the layout's own definition. */
+    SDDS_ReleaseArrayDefinition(array, layout->array_definition + i);
     if (!SDDS_CopyArrayDefinition(&array->definition, layout->array_definition + i)) {
       SDDS_SetError("Unable to read array--definition copy failed (SDDS_ReadBinaryArrays)");
       return (0);
@@ -3506,7 +3543,7 @@ int32_t SDDS_ReadBinaryColumns(SDDS_DATASET *SDDS_dataset, int64_t sparse_interv
     for (row = 0; row < SDDS_dataset->n_rows; row++) {
       int32_t code = ((int32_t *)SDDS_dataset->data[i])[row];
       if (SDDS_dataset->swapByteOrder) SDDS_SwapLong(&code);
-      if (!SDDS_ValidateEnumData(layout->column_definition[i].enum_definition, &code, 1)) return 0;
+      if (!SDDS_ValidateEnumDataAt(layout->column_definition[i].enum_definition, &code, 1, row)) return 0;
     }
   }
 
@@ -3757,7 +3794,7 @@ int32_t SDDS_ReadNonNativeBinaryColumns(SDDS_DATASET *SDDS_dataset) {
     for (row = 0; row < SDDS_dataset->n_rows; row++) {
       int32_t code = ((int32_t *)SDDS_dataset->data[i])[row];
       if (SDDS_dataset->swapByteOrder) SDDS_SwapLong(&code);
-      if (!SDDS_ValidateEnumData(layout->column_definition[i].enum_definition, &code, 1)) return 0;
+      if (!SDDS_ValidateEnumDataAt(layout->column_definition[i].enum_definition, &code, 1, row)) return 0;
     }
   }
 
@@ -4444,7 +4481,7 @@ int32_t SDDS_ReadNonNativeBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t
   int64_t requestedInterval = sparse_interval > 0 ? sparse_interval : 1;
   int64_t requestedOffset = sparse_offset > 0 ? sparse_offset : 0;
   int64_t requestedLast = last_rows;
-  int32_t n_rows32 = 0;
+  int32_t n_rows32 = 0, invalidEnum = 0;
   int64_t n_rows, j, k, alloc_rows, rows_to_store, mod;
   /*  int32_t page_number, i; */
 #if defined(zLib)
@@ -4611,11 +4648,11 @@ int32_t SDDS_ReadNonNativeBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t
   }
   if ((sparse_interval <= 1) && (sparse_offset == 0)) {
     for (j = 0; j < n_rows; j++) {
-      if (!SDDS_ReadNonNativeBinaryRow(SDDS_dataset, j, 0)) {
+      if (!readNonNativeBinaryRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
         SDDS_dataset->n_rows = j;
         /* Both automatic and caller-requested recovery expose these rows. */
         SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover) {
+        if (SDDS_dataset->autoRecover && !invalidEnum) {
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
         }
@@ -4629,10 +4666,10 @@ int32_t SDDS_ReadNonNativeBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t
     return (SDDS_dataset->page_number);
   } else {
     for (j = 0; j < sparse_offset; j++) {
-      if (!SDDS_ReadNonNativeBinaryRow(SDDS_dataset, 0, 1)) {
+      if (!readNonNativeBinaryRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
         SDDS_dataset->n_rows = 0;
         SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover) {
+        if (SDDS_dataset->autoRecover && !invalidEnum) {
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
         }
@@ -4643,10 +4680,10 @@ int32_t SDDS_ReadNonNativeBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t
     }
     n_rows -= sparse_offset;
     for (j = k = 0; j < n_rows; j++) {
-      if (!SDDS_ReadNonNativeBinaryRow(SDDS_dataset, k, mod = j % sparse_interval)) {
+      if (!readNonNativeBinaryRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
         SDDS_dataset->n_rows = k;
         SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover) {
+        if (SDDS_dataset->autoRecover && !invalidEnum) {
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
         }
@@ -4840,10 +4877,8 @@ int32_t SDDS_ReadNonNativeBinaryArrays(SDDS_DATASET *SDDS_dataset) {
   }
   for (i = 0; i < layout->n_arrays; i++) {
     array = SDDS_dataset->array + i;
-    if (array->definition && !SDDS_FreeArrayDefinition(array->definition)) {
-      SDDS_SetError("Unable to get array--array definition corrupted (SDDS_ReadNonNativeBinaryArrays)");
-      return (0);
-    }
+    /* SDDS_SetArray() may have pointed this array at the layout's own definition. */
+    SDDS_ReleaseArrayDefinition(array, layout->array_definition + i);
     if (!SDDS_CopyArrayDefinition(&array->definition, layout->array_definition + i)) {
       SDDS_SetError("Unable to read array--definition copy failed (SDDS_ReadNonNativeBinaryArrays)");
       return (0);
@@ -4955,27 +4990,16 @@ int32_t SDDS_ReadNonNativeBinaryArrays(SDDS_DATASET *SDDS_dataset) {
 }
 
 /**
- * @brief Reads a non-native endian binary row from an SDDS dataset.
+ * @brief Reads one non-native binary row, reporting unmapped enum codes separately.
  *
- * This function reads a single row of data from the specified SDDS dataset, handling data with
- * non-native endianness. It iterates through all column definitions and reads each column's data
- * for the given row. For string columns, it ensures proper memory allocation and byte order conversion.
- * For other data types, it reads the binary data and performs necessary byte swapping. The function
- * supports different compression formats, including uncompressed, LZMA-compressed, and GZIP-compressed files.
- *
- * @param[in,out] SDDS_dataset Pointer to the SDDS_DATASET structure representing the dataset to read from.
- * @param[in] row The index of the row to read.
- * @param[in] skip If non-zero, the function will skip reading the row data, useful for sparse reading.
- *
- * @return int32_t Returns 1 on successful reading of the row, or 0 if an error occurred.
- * @retval 1 The row was successfully read and byte-swapped.
- * @retval 0 An error occurred during the read or byte-swapping process, such as I/O failures or corrupted data.
- *
- * @note This function modifies the dataset's data in place. It should be called after successfully
- *       opening and preparing the dataset for reading. Ensure that the dataset structure is properly initialized
- *       to prevent undefined behavior.
+ * @param SDDS_dataset The dataset being read.
+ * @param row The row in memory that receives the values.
+ * @param skip Nonzero to read and check the row without storing it.
+ * @param fileRow The index of the row in the page, reported for an unmapped enum code.
+ * @param invalidEnum Set to 1 when the row holds an unmapped enum code; may be NULL.
+ * @return 1 on success, 0 on failure.
  */
-int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
+static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
   int64_t i, type, size;
   SDDS_LAYOUT *layout;
 #if defined(zLib)
@@ -4998,7 +5022,7 @@ int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int
         continue;
       type = layout->column_definition[i].type;
       if (type == SDDS_ENUM) {
-        if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+        if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
         continue;
       }
       if (type == SDDS_STRING) {
@@ -5032,7 +5056,7 @@ int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int
           continue;
         type = layout->column_definition[i].type;
         if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
           continue;
         }
         if (type == SDDS_STRING) {
@@ -5064,7 +5088,7 @@ int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int
           continue;
         type = layout->column_definition[i].type;
         if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip)) return 0;
+          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
           continue;
         }
         if (type == SDDS_STRING) {
@@ -5094,6 +5118,31 @@ int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int
   }
 #endif
   return (1);
+}
+
+/**
+ * @brief Reads a non-native endian binary row from an SDDS dataset.
+ *
+ * This function reads a single row of data from the specified SDDS dataset, handling data with
+ * non-native endianness. It iterates through all column definitions and reads each column's data
+ * for the given row. For string columns, it ensures proper memory allocation and byte order conversion.
+ * For other data types, it reads the binary data and performs necessary byte swapping. The function
+ * supports different compression formats, including uncompressed, LZMA-compressed, and GZIP-compressed files.
+ *
+ * @param[in,out] SDDS_dataset Pointer to the SDDS_DATASET structure representing the dataset to read from.
+ * @param[in] row The index of the row to read.
+ * @param[in] skip If non-zero, the function will skip reading the row data, useful for sparse reading.
+ *
+ * @return int32_t Returns 1 on successful reading of the row, or 0 if an error occurred.
+ * @retval 1 The row was successfully read and byte-swapped.
+ * @retval 0 An error occurred during the read or byte-swapping process, such as I/O failures or corrupted data.
+ *
+ * @note This function modifies the dataset's data in place. It should be called after successfully
+ *       opening and preparing the dataset for reading. Ensure that the dataset structure is properly initialized
+ *       to prevent undefined behavior.
+ */
+int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
+  return readNonNativeBinaryRow(SDDS_dataset, row, skip, row, NULL);
 }
 
 /**

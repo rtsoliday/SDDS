@@ -52,7 +52,11 @@
  * @subsection Incompatibilities
  * - One and only one of `-atValues`, `-fileValues`, `-sequence` and `-equispaced` must be specified.
  * - For `-sequence` and `-equispaced` without <start>,<end>, the range is 0 to the Nyquist frequency
- *   of each page, 1/(2 dx), where dx is the mean spacing of the independent column.
+ *   of each page, 1/(2 dx), where dx is the mean spacing of the independent column.  A page with fewer
+ *   than two rows, or with a constant independent column, has no such range: it gives an output page
+ *   with no rows, and a warning.
+ * - `-equispaced` gives the frequencies start, start+spacing, ... that do not exceed <end>.
+ * - With explicit frequencies, a page with no rows gives NaN amplitudes and phases.
  *
  * @copyright
  *   - (c) 2026 The University of Chicago, as Operator of Argonne National Laboratory.
@@ -113,24 +117,38 @@ static char *USAGE =
     "    -equispaced=<spacing>[,<start>,<end>]          Compute the amplitude at frequencies with the given spacing.\n"
     "                                                   For -sequence and -equispaced, the default range is 0 to\n"
     "                                                   the Nyquist frequency 1/(2 dx) of each page, where dx is\n"
-    "                                                   the mean spacing of the independent column.\n"
+    "                                                   the mean spacing of the independent column.  A page with\n"
+    "                                                   fewer than 2 rows or a constant independent column has\n"
+    "                                                   no such range and gives an output page with no rows.\n"
+    "                                                   -equispaced frequencies do not go beyond <end>.\n"
     "    -removeMean                                    Subtract the page mean of the dependent column before\n"
     "                                                   detection, so that it cannot leak into the result.\n"
     "    -threads=<number>                              Number of threads (default 1).\n\n"
     "  For each input page, each frequency f and each dependent column y, the output gives\n"
     "    <y>Amplitude = 2 sqrt(S^2+C^2) and <y>Phase = atan2(C,S), where S and C are the averages over\n"
     "    rows of y sin(2 pi f x) and y cos(2 pi f x), so that y = A sin(2 pi f x + phi) yields A and phi.\n"
-    "  Frequencies are in units of the inverse of the independent column's units.\n\n"
+    "  Frequencies are in units of the inverse of the independent column's units.  A page with no rows\n"
+    "  gives NaN amplitudes and phases at frequencies that are given explicitly.\n\n"
     "  Example:\n"
     "    sddslockin run.w1 run.lockin -column=Pass,Cdelta -atValues=9.342e-4,1.868e-3\n"
     "    sddslockin run.w1 run.lockin -column=Pass,Cx,C[yt]* -atValues=9.342e-4 -removeMean\n"
     "    sddslockin run.w1 run.lockin -column=Pass,Cdelta -sequence=1001,0,0.02 -threads=16\n\n"
     "  Program by Claude Code, Michael Borland.  (" __DATE__ " " __TIME__ ", SVN revision: " SVN_VERSION ")\n";
 
+/* Largest number of frequencies -sequence or -equispaced may give (the count must fit a 32-bit long). */
+#define MAX_FREQUENCIES 2147483647L
+
+/* Return codes of makeFrequencySequence */
+#define SEQUENCE_OK 0
+#define SEQUENCE_NO_RANGE 1
+#define SEQUENCE_TOO_MANY 2
+
 static void lockin(double *x, double **y, long columns, int64_t rows, double frequency,
                    double *amplitude, double *phase, int64_t stride, int threads);
-static double *makeFrequencySequence(int64_t *points, long sequencePoints, double spacing, short rangeGiven,
-                                     double start, double end, double *x, int64_t rows);
+static int makeFrequencySequence(double **sequence, int64_t *points, long sequencePoints, double spacing,
+                                 short rangeGiven, double start, double end, double *x, int64_t rows);
+static int64_t equispacedPoints(double spacing, double start, double end);
+static void exitAfterPageFailure(SDDS_DATASET *SDDSin, SDDS_DATASET *SDDSout);
 
 int main(int argc, char **argv) {
   int iArg;
@@ -141,7 +159,7 @@ int main(int argc, char **argv) {
   unsigned long pipeFlags;
   double *frequency, *amplitude, *phase, *x, **y, *mean;
   int64_t frequencies, rows, i;
-  long readCode, depenNames, j;
+  long readCode, depenNames, j, page;
   short removeMean, rangeGiven;
   int threads;
   long sequencePoints;
@@ -211,11 +229,12 @@ int main(int argc, char **argv) {
       case CLO_SEQUENCE:
         if ((scanned[iArg].n_items != 2 && scanned[iArg].n_items != 4) ||
             sscanf(scanned[iArg].list[1], "%ld", &sequencePoints) != 1 ||
-            sequencePoints < 2)
+            sequencePoints < 2 || sequencePoints > MAX_FREQUENCIES)
           SDDS_Bomb("invalid -sequence syntax/value");
         if (scanned[iArg].n_items == 4) {
           if (sscanf(scanned[iArg].list[2], "%lf", &sequenceStart) != 1 ||
               sscanf(scanned[iArg].list[3], "%lf", &sequenceEnd) != 1 ||
+              !isfinite(sequenceStart) || !isfinite(sequenceEnd) ||
               sequenceEnd <= sequenceStart)
             SDDS_Bomb("invalid -sequence syntax/value");
           rangeGiven = 1;
@@ -226,13 +245,16 @@ int main(int argc, char **argv) {
       case CLO_EQUISPACED:
         if ((scanned[iArg].n_items != 2 && scanned[iArg].n_items != 4) ||
             sscanf(scanned[iArg].list[1], "%lf", &sequenceSpacing) != 1 ||
-            sequenceSpacing <= 0)
-          SDDS_Bomb("invalid -equispaced syntax/value");
+            !isfinite(sequenceSpacing) || sequenceSpacing <= 0)
+          SDDS_Bomb("invalid -equispaced syntax/value: give a positive, finite spacing");
         if (scanned[iArg].n_items == 4) {
           if (sscanf(scanned[iArg].list[2], "%lf", &sequenceStart) != 1 ||
               sscanf(scanned[iArg].list[3], "%lf", &sequenceEnd) != 1 ||
+              !isfinite(sequenceStart) || !isfinite(sequenceEnd) ||
               sequenceEnd <= sequenceStart)
             SDDS_Bomb("invalid -equispaced syntax/values");
+          if (equispacedPoints(sequenceSpacing, sequenceStart, sequenceEnd) < 0)
+            SDDS_Bomb("invalid -equispaced values: the spacing gives more than 2147483647 frequencies in the range");
           rangeGiven = 1;
         }
         if (sequencePoints)
@@ -334,7 +356,9 @@ int main(int argc, char **argv) {
   y = tmalloc(sizeof(*y) * depenNames);
   mean = tmalloc(sizeof(*mean) * depenNames);
 
+  page = 0;
   while ((readCode = SDDS_ReadPage(&SDDSin)) > 0) {
+    page++;
     rows = SDDS_RowCount(&SDDSin);
     x = NULL;
     for (j = 0; j < depenNames; j++) {
@@ -364,9 +388,25 @@ int main(int argc, char **argv) {
       /* the default range depends on the page's sampling, so build the list for each page */
       if (frequency)
         free(frequency);
-      if (!(frequency = makeFrequencySequence(&frequencies, sequencePoints, sequenceSpacing, rangeGiven,
-                                              sequenceStart, sequenceEnd, x, rows)))
-        SDDS_Bomb("unable to determine the frequency range: give <start>,<end> for -sequence/-equispaced");
+      frequency = NULL;
+      switch (makeFrequencySequence(&frequency, &frequencies, sequencePoints, sequenceSpacing, rangeGiven,
+                                    sequenceStart, sequenceEnd, x, rows)) {
+      case SEQUENCE_NO_RANGE:
+        /* Nothing to analyze on this page, but the other pages still are. */
+        fprintf(stderr, "warning: page %ld has fewer than 2 rows or a constant %s, so it has no default frequency "
+                "range; its output page has no rows (give <start>,<end> for -sequence/-equispaced to analyze it)\n",
+                page, indepName);
+        frequencies = 0;
+        break;
+      case SEQUENCE_TOO_MANY:
+        snprintf(buffer, sizeof(buffer), "-equispaced spacing gives more than %ld frequencies for the default range "
+                 "of page %ld; give a larger spacing (sddslockin)", MAX_FREQUENCIES, page);
+        SDDS_SetError(buffer);
+        exitAfterPageFailure(&SDDSin, &SDDSout);
+        break;
+      default:
+        break;
+      }
     }
     /* results for column j at frequency i are stored at [j * frequencies + i] */
     amplitude = trealloc(amplitude, sizeof(*amplitude) * frequencies * depenNames);
@@ -384,15 +424,17 @@ int main(int argc, char **argv) {
     if (!SDDS_StartPage(&SDDSout, frequencies) ||
         !SDDS_CopyParameters(&SDDSout, &SDDSin) ||
         !SDDS_SetParameters(&SDDSout, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, "LockinRows", rows, NULL) ||
-        !SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, frequency, frequencies, "Frequency"))
+        (frequencies && !SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, frequency, frequencies, "Frequency")))
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
     for (j = 0; j < depenNames; j++) {
-      sprintf(buffer, "%sAmplitude", depenName[j]);
-      if (!SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, amplitude + j * frequencies, frequencies, buffer))
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-      sprintf(buffer, "%sPhase", depenName[j]);
-      if (!SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, phase + j * frequencies, frequencies, buffer))
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      if (frequencies) {
+        sprintf(buffer, "%sAmplitude", depenName[j]);
+        if (!SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, amplitude + j * frequencies, frequencies, buffer))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+        sprintf(buffer, "%sPhase", depenName[j]);
+        if (!SDDS_SetColumnFromDoubles(&SDDSout, SDDS_SET_BY_NAME, phase + j * frequencies, frequencies, buffer))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      }
       sprintf(buffer, "%sMeanRemoved", depenName[j]);
       if (!SDDS_SetParameters(&SDDSout, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, buffer, mean[j], NULL))
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
@@ -404,6 +446,11 @@ int main(int argc, char **argv) {
     for (j = 0; j < depenNames; j++)
       if (y[j])
         free(y[j]);
+  }
+  if (readCode == 0) {
+    /* A damaged input page is an error, but the pages already written stay readable. */
+    SDDS_SetError("Unable to read input page (sddslockin)");
+    exitAfterPageFailure(&SDDSin, &SDDSout);
   }
 
   if (!SDDS_Terminate(&SDDSin) || !SDDS_Terminate(&SDDSout))
@@ -478,17 +525,52 @@ static void lockin(double *x, double **y, long columns, int64_t rows, double fre
   free(cSum);
 }
 
-/* Frequency list for -sequence (sequencePoints > 0) or -equispaced (spacing > 0).  Without an
-   explicit range, use 0 to the Nyquist frequency 1/(2 dx) of the page, where dx is the mean
-   spacing of the independent column.  Returns NULL if the range cannot be determined. */
-static double *makeFrequencySequence(int64_t *points, long sequencePoints, double spacing, short rangeGiven,
-                                     double start, double end, double *x, int64_t rows) {
-  double delta, xMin, xMax, *sequence;
+/**
+ * @brief Number of -equispaced frequencies start, start+spacing, ... that do not exceed end.
+ *
+ * A point that falls short of end only by rounding (for example 0.3/0.1) is included.
+ *
+ * @param spacing Positive, finite frequency spacing.
+ * @param start First frequency.
+ * @param end Last frequency allowed; not less than start.
+ * @return The number of frequencies, or -1 if there would be more than MAX_FREQUENCIES.
+ */
+static int64_t equispacedPoints(double spacing, double start, double end) {
+  double steps = (end - start) / spacing;
+
+  if (!isfinite(steps) || steps < 0 || steps >= MAX_FREQUENCIES - 1)
+    return -1;
+  return (int64_t)floor(steps * (1 + 1e-12) + 1e-9) + 1;
+}
+
+/**
+ * @brief Build the frequency list for -sequence (sequencePoints > 0) or -equispaced (spacing > 0).
+ *
+ * Without an explicit range, use 0 to the Nyquist frequency 1/(2 dx) of the page, where dx is the mean
+ * spacing of the independent column.  -equispaced frequencies never exceed the end of the range.
+ *
+ * @param sequence Receives the newly allocated frequency list (NULL unless SEQUENCE_OK is returned).
+ * @param points Receives the number of frequencies.
+ * @param sequencePoints Number of points for -sequence, or 0 for -equispaced.
+ * @param spacing Spacing for -equispaced.
+ * @param rangeGiven Nonzero if start and end were given.
+ * @param start Start of the explicit range.
+ * @param end End of the explicit range.
+ * @param x Independent column of the page.
+ * @param rows Number of rows of the page.
+ * @return SEQUENCE_OK, SEQUENCE_NO_RANGE if the page has no default range (fewer than 2 rows or a constant
+ *         independent column), or SEQUENCE_TOO_MANY if -equispaced would give too many frequencies.
+ */
+static int makeFrequencySequence(double **sequence, int64_t *points, long sequencePoints, double spacing,
+                                 short rangeGiven, double start, double end, double *x, int64_t rows) {
+  double delta, xMin, xMax;
   int64_t i;
 
+  *sequence = NULL;
+  *points = 0;
   if (!rangeGiven) {
-    if (rows < 2 || !find_min_max(&xMin, &xMax, x, rows) || xMax <= xMin)
-      return NULL;
+    if (rows < 2 || !find_min_max(&xMin, &xMax, x, rows) || !isfinite(xMax - xMin) || xMax <= xMin)
+      return SEQUENCE_NO_RANGE;
     start = 0;
     end = 0.5 * (rows - 1) / (xMax - xMin);
   }
@@ -497,12 +579,30 @@ static double *makeFrequencySequence(int64_t *points, long sequencePoints, doubl
     delta = (end - start) / (sequencePoints - 1);
   } else {
     delta = spacing;
-    *points = (int64_t)((end - start) / delta + 1.5);
-    if (*points < 1)
-      return NULL;
+    if ((*points = equispacedPoints(spacing, start, end)) < 0) {
+      *points = 0;
+      return SEQUENCE_TOO_MANY;
+    }
   }
-  sequence = tmalloc(sizeof(*sequence) * (*points));
+  *sequence = tmalloc(sizeof(**sequence) * (*points));
   for (i = 0; i < *points; i++)
-    sequence[i] = start + delta * i;
-  return sequence;
+    (*sequence)[i] = start + delta * i;
+  /* Rounding can carry the last -equispaced point a little past the end of the range. */
+  if (sequencePoints <= 1 && (*sequence)[*points - 1] > end)
+    (*sequence)[*points - 1] = end;
+  return SEQUENCE_OK;
+}
+
+/**
+ * @brief Report a failure while processing pages and exit, keeping the pages already written readable.
+ *
+ * @param SDDSin Input dataset.
+ * @param SDDSout Output dataset, whose layout has been written.
+ */
+static void exitAfterPageFailure(SDDS_DATASET *SDDSin, SDDS_DATASET *SDDSout) {
+  SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+  SDDS_Terminate(SDDSin);
+  if (!SDDS_Terminate(SDDSout))
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+  exit(EXIT_FAILURE);
 }

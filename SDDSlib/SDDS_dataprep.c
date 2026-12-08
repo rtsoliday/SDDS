@@ -1174,7 +1174,7 @@ int32_t SDDS_SetRowValues(SDDS_DATASET *SDDS_dataset, int32_t mode, int64_t row,
  */
 static int32_t validateEnumArraySource(ARRAY_DEFINITION *definition, int32_t mode, void *data_pointer, int32_t *dimension) {
   int32_t i, *counter, result = 1;
-  int64_t elements = 1;
+  int64_t elements = 1, first = 0;
   void *ptr;
   for (i = 0; i < definition->dimensions; i++) {
     if (dimension[i] < 0) {
@@ -1210,8 +1210,10 @@ static int32_t validateEnumArraySource(ARRAY_DEFINITION *definition, int32_t mod
       }
       ptr = ((void **)ptr)[counter[i]];
     }
-    if (!SDDS_ValidateEnumData(definition->enum_definition, ptr, dimension[i]))
+    /* Blocks follow the row-major element order, so first is the flat index of ptr[0]. */
+    if (!SDDS_ValidateEnumDataAt(definition->enum_definition, ptr, dimension[i], first))
       result = 0;
+    first += dimension[i];
   } while (result && SDDS_AdvanceCounter(counter, dimension, definition->dimensions - 1) != -1);
   free(counter);
   return result;

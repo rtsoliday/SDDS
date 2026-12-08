@@ -692,7 +692,7 @@ struct TIME_SPACING {
   int min, hour, day, month, year;
   int subdivisions;
   double spacing;
-} timeSpacing[36] = {
+} timeSpacing[] = {
 { 0.001, 0, 0, 0, 0, 0, 5, 0.0},
 { 0.002, 0, 0, 0, 0, 0, 4 , 0.0},
 { 0.005, 0, 0, 0, 0, 0, 5 , 0.0},
@@ -729,11 +729,24 @@ struct TIME_SPACING {
 { 0, 0, 0, 0, 4, 0, 4, 0.0},  
 { 0, 0, 0, 0, 6, 0, 6, 0.0},  
 { 0, 0, 0, 0, 12, 0, 6, 0.0},  
+/* Multi-year spacings: with one year the coarsest, the labels of a long axis
+ * shrank to fit dozens of ticks and could no longer be read. */
+{ 0, 0, 0, 0, 0, 2, 4, 0.0},
+{ 0, 0, 0, 0, 0, 5, 5, 0.0},
+{ 0, 0, 0, 0, 0, 10, 5, 0.0},
+{ 0, 0, 0, 0, 0, 20, 4, 0.0},
+{ 0, 0, 0, 0, 0, 50, 5, 0.0},
+{ 0, 0, 0, 0, 0, 100, 5, 0.0},
+{ 0, 0, 0, 0, 0, 200, 4, 0.0},
+{ 0, 0, 0, 0, 0, 500, 5, 0.0},
+{ 0, 0, 0, 0, 0, 1000, 5, 0.0},
 };
+
+#define TIME_SPACINGS ((long)(sizeof(timeSpacing)/sizeof(timeSpacing[0])))
 
 void regularizeTickPosition(struct TIME_TICK *tp, int i)
 {
-  if (i>=0 && i<36) {
+  if (i>=0 && i<TIME_SPACINGS) {
     int delta;
     if (tp->sec>=60) {
       delta = tp->sec/60;
@@ -758,6 +771,10 @@ void regularizeTickPosition(struct TIME_TICK *tp, int i)
       tp->day -= tp->day%timeSpacing[i].day;
     if (timeSpacing[i].month)
       tp->month -= tp->month%timeSpacing[i].month;
+    if (timeSpacing[i].year)
+      /* Round up: makeTimeScales starts multi-year ticks at the start of the axis, and an
+       * earlier year might precede 1900, which mktime() does not convert on all systems. */
+      tp->year += (timeSpacing[i].year - tp->year%timeSpacing[i].year)%timeSpacing[i].year;
     convertBreakdownToEpoch(tp);
   }  
 }
@@ -765,7 +782,7 @@ void regularizeTickPosition(struct TIME_TICK *tp, int i)
 void incrementTickPosition(struct TIME_TICK *tp, double multiplier, int i)
 {
   short delta;
-  if (i>=0 && i<36) {
+  if (i>=0 && i<TIME_SPACINGS) {
     convertBreakdownToEpoch(tp);
 /*    fprintf(stderr,"** Incrementing time position ds=%.3g, dmin=%d, dh=%d, dd=%d, dm=%d, dy=%d\n",
             timeSpacing[i].sec, timeSpacing[i].min, timeSpacing[i].hour, timeSpacing[i].day, timeSpacing[i].month, timeSpacing[i].year);
@@ -874,10 +891,10 @@ void makeTimeScales(
 #define LABEL_TSECOND 8
 #define LABEL_HSECOND 9
 
-  for (i=0; i<36; i++) {
+  for (i=0; i<TIME_SPACINGS; i++) {
     /* compute spacing of ticks in seconds */
     timeSpacing[i].spacing = 
-      timeSpacing[i].sec + 60*(timeSpacing[i].min + 60*(timeSpacing[i].hour + 24*(timeSpacing[i].day + 30.4375*(timeSpacing[i].month + 365.25*timeSpacing[i].year))));
+      timeSpacing[i].sec + 60*(timeSpacing[i].min + 60*(timeSpacing[i].hour + 24*(timeSpacing[i].day + 30.4375*timeSpacing[i].month + 365.25*timeSpacing[i].year)));
   }
   
   get_char_size(&hsave, &vsave, 1);
@@ -983,7 +1000,7 @@ void makeTimeScales(
   
    
   i = iUse = 0;
-  while (i<36) {
+  while (i<TIME_SPACINGS) {
     /* Keep the estimate floating point: fine spacings on a multi-year axis
      * can exceed the range of long on platforms with 32-bit longs. */
     tickEstimate = floor(timeRange/timeSpacing[i].spacing);
@@ -1113,6 +1130,9 @@ void makeTimeScales(
   }
   
   tickPosition.epoch = tickStart - spacing; 
+  if (timeSpacing[iUse].year)
+    /* regularizeTickPosition() rounds the year up to a multiple of the spacing */
+    tickPosition.epoch = timeStart;
   convertEpochToBreakdown(&tickPosition);
   regularizeTickPosition(&tickPosition, iUse);
   lastTickPosition = tickPosition;

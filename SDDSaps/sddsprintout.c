@@ -1782,41 +1782,81 @@ void printLatexHeaderGroups(FILE *fpOut, PRINT_COLUMN *printColumn, long printCo
   fputs("\n", fpOut);
 }
 
+/**
+ * @brief Escape characters that are special to TeX, outside $...$ math.
+ *
+ * Outside math, _ { } % # are preceded by a backslash, ^ ~ and \ are written as \textasciicircum{},
+ * \textasciitilde{} and \textbackslash{}, and < > | are set in math mode.  Inside $...$ the text is left
+ * for TeX to interpret, except that & is always written as \& because it would end a table cell.
+ *
+ * @param source Text to escape; NULL is returned unchanged.
+ * @return A static buffer holding the escaped text, valid until the next call.
+ */
 char *makeTexSafeString(char *source) {
   static char *buffer = NULL;
-  static long buflen = 0;
-  long index = 0, length, inMath = 0;
+  static size_t buflen = 0;
+  size_t index = 0, pieceLength;
+  long inMath = 0;
+  char piece[4];
+  const char *text;
+
   if (!source)
     return source;
-  length = strlen(source);
-  if (length > (buflen - 2)) {
-    buflen = length * 2 + 2;
-    if (!(buffer = SDDS_Realloc(buffer, sizeof(*buffer) * buflen)))
-      SDDS_Bomb("memory allocation failure");
-  }
-  buffer[0] = 0;
-  while (*source) {
-    if (*source == '_' || *source == '^' || *source == '{' || *source == '}' || *source == '%' || *source == '#') {
-      if (!inMath)
-        buffer[index++] = '\\';
-      buffer[index++] = *source++;
-    } else if (*source == '<' || *source == '>' || *source == '|') {
-      if (!inMath)
-        buffer[index++] = '$';
-      buffer[index++] = *source++;
-      if (!inMath)
-        buffer[index++] = '$';
-    } else {
+  do {
+    /* Each character becomes a short piece of text; the terminating NUL is an empty piece, so the
+       buffer is always sized for the text and its NUL. */
+    text = piece;
+    piece[1] = piece[2] = piece[3] = 0;
+    if (!*source) {
+      piece[0] = 0;
+    } else if (*source == '&') {
+      text = "\\&";
+    } else if (inMath) {
+      piece[0] = *source;
       if (*source == '$')
-        inMath = !inMath;
-      buffer[index++] = *source++;
+        inMath = 0;
+    } else {
+      switch (*source) {
+      case '_':
+      case '{':
+      case '}':
+      case '%':
+      case '#':
+        piece[0] = '\\';
+        piece[1] = *source;
+        break;
+      case '^':
+        text = "\\textasciicircum{}";
+        break;
+      case '~':
+        text = "\\textasciitilde{}";
+        break;
+      case '\\':
+        text = "\\textbackslash{}";
+        break;
+      case '<':
+      case '>':
+      case '|':
+        piece[0] = piece[2] = '$';
+        piece[1] = *source;
+        break;
+      case '$':
+        inMath = 1;
+        /* fall through */
+      default:
+        piece[0] = *source;
+        break;
+      }
     }
-    if (index >= (buflen - 1)) {
-      buflen = index * 2;
+    pieceLength = strlen(text);
+    if (index + pieceLength + 1 > buflen) {
+      buflen = 2 * (index + pieceLength + 1) + strlen(source);
       if (!(buffer = SDDS_Realloc(buffer, sizeof(*buffer) * buflen)))
         SDDS_Bomb("memory allocation failure");
     }
-  }
+    memcpy(buffer + index, text, pieceLength);
+    index += pieceLength;
+  } while (*source++);
   buffer[index] = 0;
   return buffer;
 }

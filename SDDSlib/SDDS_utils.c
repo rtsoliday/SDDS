@@ -326,9 +326,14 @@ int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, con
   return (1);
 }
 
+/* The error stack keeps at most this many entries per thread.  A caller that never
+ * clears it would otherwise grow it without bound; the oldest messages go first. */
+#define SDDS_ERROR_STACK_LIMIT 10000
+
 static MDB_THREAD_LOCAL int32_t n_errors = 0;
 static MDB_THREAD_LOCAL int32_t n_errors_max = 0;
 static MDB_THREAD_LOCAL char **error_description = NULL;
+static MDB_THREAD_LOCAL int64_t n_errors_discarded = 0;
 static MDB_THREAD_LOCK registeredProgramNameLock = MDB_THREAD_LOCK_INITIALIZER;
 static char *registeredProgramName = NULL;
 
@@ -411,6 +416,34 @@ void SDDS_ClearErrors() {
   error_description = NULL;
   n_errors = 0;
   n_errors_max = 0;
+  n_errors_discarded = 0;
+}
+
+/**
+ * @brief Discards the oldest half of a full error stack.
+ *
+ * Whole messages are dropped: the cut is placed just after an entry that ends in a
+ * newline (SDDS_SetError() ends every message that way), so the stack still begins
+ * with the start of a message.  Discarding half at a time keeps the cost per new
+ * entry constant.  The number of discarded messages is reported by SDDS_PrintErrors().
+ */
+static void discardOldestErrors(void) {
+  int32_t i, cut = n_errors / 2;
+  size_t length;
+  while (cut < n_errors - 1) {
+    length = error_description[cut - 1] ? strlen(error_description[cut - 1]) : 0;
+    if (length && error_description[cut - 1][length - 1] == '\n')
+      break;
+    cut++;
+  }
+  for (i = 0; i < cut; i++) {
+    length = error_description[i] ? strlen(error_description[i]) : 0;
+    if (length && error_description[i][length - 1] == '\n')
+      n_errors_discarded++;
+    free(error_description[i]);
+  }
+  memmove(error_description, error_description + cut, sizeof(*error_description) * (n_errors - cut));
+  n_errors -= cut;
 }
 
 /**
@@ -483,6 +516,8 @@ void SDDS_SetError(char *error_text) {
  * @see SDDS_SetError
  */
 void SDDS_SetError0(char *error_text) {
+  if (error_text && n_errors >= SDDS_ERROR_STACK_LIMIT)
+    discardOldestErrors();
   if (n_errors >= n_errors_max) {
     if (!(error_description = SDDS_Realloc(error_description, (n_errors_max += 10) * sizeof(*error_description)))) {
       fputs("Error trying to allocate additional error description string (SDDS_SetError)\n", stderr);
@@ -539,6 +574,8 @@ void SDDS_PrintErrors(FILE *fp, int32_t mode) {
   else
     fputs("Error:\n", fp);
   free(programName);
+  if (n_errors_discarded)
+    fprintf(fp, "(%" PRId64 " earlier error messages were discarded)\n", n_errors_discarded);
   if (!error_description)
     fprintf(stderr, "warning: internal error: error_description pointer is unexpectedly NULL\n");
   else
@@ -1450,6 +1487,33 @@ int32_t SDDS_FreeArrayDefinition(ARRAY_DEFINITION *source) {
   free(source);
   source = NULL;
   return (1);
+}
+
+/**
+ * @brief Releases the definition attached to a page array if the array owns it.
+ *
+ * Page readers give each SDDS_ARRAY its own copy of the layout definition, while
+ * SDDS_SetArray(), SDDS_SetArrayVararg() and SDDS_CopyArrays() point it at the
+ * layout's definition.  A borrowed definition shares the layout's name string
+ * (SDDS_SaveLayout() copies definitions shallowly), which is the test that
+ * SDDS_Terminate() also uses.  Only an owned copy is freed.
+ *
+ * The page readers call this before replacing the definition.  It reads the old
+ * definition unless it is @p layoutDefinition itself, so it must not be used
+ * where the layout block may have moved since the definition was borrowed:
+ * SDDS_StartPage() reallocates the layout of an output dataset, which leaves a
+ * borrowed pointer dangling until the next SDDS_SetArray().
+ *
+ * @param[in,out] array The page array; its definition pointer is set to NULL.
+ * @param[in] layoutDefinition The layout's definition for this array.
+ */
+void SDDS_ReleaseArrayDefinition(SDDS_ARRAY *array, ARRAY_DEFINITION *layoutDefinition) {
+  if (!array)
+    return;
+  if (array->definition && array->definition != layoutDefinition &&
+      (!layoutDefinition || array->definition->name != layoutDefinition->name))
+    SDDS_FreeArrayDefinition(array->definition);
+  array->definition = NULL;
 }
 
 /**

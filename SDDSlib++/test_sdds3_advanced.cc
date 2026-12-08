@@ -449,6 +449,166 @@ void limitsAndMalformedProjection(const std::filesystem::path &path,
   reader.close();
 }
 
+/** @brief Output sink that accepts a fixed number of bytes and then fails. */
+class FailingSink final : public sdds::OutputSink {
+ public:
+  /** @brief Creates the sink. @param budget Bytes accepted before writes fail. */
+  explicit FailingSink(std::size_t budget) : budget_(budget) {}
+  /** @brief Accepts bytes until the budget is spent. @param size Byte count. */
+  void write(const void *, std::size_t size) override {
+    if (size > budget_)
+      throw sdds::IoError(sdds::ErrorKind::Io, "test sink is full");
+    budget_ -= size;
+  }
+  /** @brief Does nothing. */
+  void flush() override {}
+  /** @brief Does nothing. */
+  void close() override {}
+
+ private:
+  std::size_t budget_;
+};
+
+/**
+ * @brief Checks the writer after a page is rejected or fails part way (F-034).
+ *
+ * A complete page rejected by validation is discarded, so the writer accepts a
+ * corrected page. An incrementally built page rejected on commit, update, or
+ * close stays active so it can be corrected; for appendToLastPage that page is
+ * the final page on disk. A page that fails after output began leaves a partial
+ * page, so every later page operation fails with a clear StateError.
+ *
+ * @param path Output for complete pages, the first of them rejected.
+ * @param incrementalPath Output for incrementally built and updated pages.
+ */
+void rejectedPagesKeepWriterUsable(const std::filesystem::path &path,
+                                   const std::filesystem::path &incrementalPath) {
+  const auto layout = makeLayout();
+  auto shared = std::make_shared<const sdds::Layout>(layout);
+  auto mismatched = layout;
+  mismatched.columns[0].type = sdds::Type::Double;
+  sdds::Page rejected(std::make_shared<const sdds::Layout>(mismatched));
+  rejected.setParameter("p", std::int64_t{1});
+  rejected.setArray("a", {{1}, std::vector<double>{9.0}});
+  rejected.setColumn("x", std::vector<double>{9.0});
+  rejected.setColumn("y", std::vector<double>{9.0});
+  rejected.setColumn("label", std::vector<std::string>{"bad"});
+
+  auto writer = sdds::Writer::create(path, layout);
+  bool threw = false;
+  try {
+    writer.write(rejected);
+  } catch (const sdds::TypeError &) {
+    threw = true;
+  }
+  assert(threw);
+  assert(writer.rowsPresent() == 0);
+  writer.write(makePage(shared));
+  threw = false;
+  try {
+    writer.write(sdds::Page(rejected));
+  } catch (const sdds::TypeError &) {
+    threw = true;
+  }
+  assert(threw);
+  auto second = makePage(shared);
+  second.setParameter("p", std::int64_t{8});
+  writer.write(std::move(second));
+  writer.close();
+  auto reader = sdds::Reader::open(path);
+  auto page = reader.next();
+  assert(page && page->parameterAs<std::int64_t>("p") == 7 && page->rowCount() == 5);
+  page = reader.next();
+  assert(page && page->parameterAs<std::int64_t>("p") == 8);
+  assert(!reader.next());
+  reader.close();
+
+  writer = sdds::Writer::create(incrementalPath, layout);
+  writer.beginPage(2);
+  writer.setParameter("p", std::int64_t{3});
+  writer.setArray("a", {{1}, std::vector<double>{4.0}});
+  writer.setColumn("x", std::vector<std::int32_t>{1, 2});
+  writer.setColumn("y", std::vector<double>{0.5});
+  writer.setColumn("label", std::vector<std::string>{"a", "b"});
+  threw = false;
+  try {
+    writer.commitPage();
+  } catch (const sdds::TypeError &) {
+    threw = true;
+  }
+  assert(threw && writer.rowsPresent() == 2);
+  writer.setColumn("y", std::vector<double>{0.5, 1.5});
+  writer.commitPage();
+  writer.beginPage(1);
+  writer.setParameter("p", std::int64_t{4});
+  writer.setArray("a", {{0}, std::vector<double>{}});
+  writer.setColumn("x", std::vector<std::int32_t>{1});
+  threw = false;
+  try {
+    writer.close();
+  } catch (const sdds::TypeError &) {
+    threw = true;
+  }
+  assert(threw);
+  writer.setColumn("y", std::vector<double>{2.5});
+  writer.setColumn("label", std::vector<std::string>{"c"});
+  writer.close();
+
+  writer = sdds::Writer::appendToLastPage(incrementalPath, 1);
+  writer.setColumn("x", std::vector<std::int32_t>{2}, 1);
+  threw = false;
+  try {
+    writer.updatePage(true);
+  } catch (const sdds::TypeError &) {
+    threw = true;
+  }
+  assert(threw);
+  reader = sdds::Reader::open(incrementalPath);
+  assert(reader.next());
+  page = reader.next();
+  assert(page && page->rowCount() == 1 && !reader.next());
+  reader.close();
+  writer.setColumn("y", std::vector<double>{3.5}, 1);
+  writer.setColumn("label", std::vector<std::string>{"d"}, 1);
+  writer.updatePage(true);
+  writer.close();
+  reader = sdds::Reader::open(incrementalPath);
+  page = reader.next();
+  assert(page && (page->columnAs<double>("y") == std::vector<double>{0.5, 1.5}));
+  page = reader.next();
+  assert(page && (page->columnAs<std::int32_t>("x") == std::vector<std::int32_t>{1, 2}));
+  assert(!reader.next());
+  reader.close();
+
+  std::vector<std::uint8_t> header;
+  writer = sdds::Writer::toSink(sdds::outputToMemory(header), layout, "header");
+  writer.close();
+  writer = sdds::Writer::toSink(std::make_unique<FailingSink>(header.size() + 6), layout,
+                                "failing");
+  threw = false;
+  try {
+    writer.write(makePage(shared));
+  } catch (const sdds::IoError &) {
+    threw = true;
+  }
+  assert(threw);
+  threw = false;
+  try {
+    writer.write(makePage(shared));
+  } catch (const sdds::StateError &error) {
+    threw = std::string(error.what()).find("partial page") != std::string::npos;
+  }
+  assert(threw);
+  threw = false;
+  try {
+    writer.close();
+  } catch (const sdds::StateError &) {
+    threw = true;
+  }
+  assert(threw);
+  writer.close();
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -468,5 +628,7 @@ int main(int argc, char **argv) {
                               directory / "compressed-update.sdds.gz");
   transformations(directory / "transform-input.sdds", directory / "transform-output.sdds");
   limitsAndMalformedProjection(directory / "limits.sdds", directory / "truncated.sdds");
+  rejectedPagesKeepWriterUsable(directory / "rejected-pages.sdds",
+                                directory / "rejected-incremental.sdds");
   return 0;
 }
