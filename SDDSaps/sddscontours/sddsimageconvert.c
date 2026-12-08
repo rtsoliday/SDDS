@@ -190,11 +190,15 @@ int main(int argc, char **argv) {
   }
   if (imageType == SDDS_MULTICOLUMN) {
     if (ConvertSDDSmultiColumnImage(&SDDS_orig, &SDDS_dataset, multicolumnData, singlecolumnData) == 1) {
+      if (tmpfile_used)
+        remove(output);
       return (1);
     }
   }
   if (imageType == SDDS_SINGLECOLUMN) {
     if (ConvertSDDSsingleColumnImage(&SDDS_orig, &SDDS_dataset, multicolumnData, singlecolumnData) == 1) {
+      if (tmpfile_used)
+        remove(output);
       return (1);
     }
   }
@@ -428,7 +432,11 @@ long ConvertSDDSmultiColumnImage(SDDS_DATASET *SDDS_orig, SDDS_DATASET *SDDS_dat
     free(dataColumnNames[n]);
   free(dataColumnNames);
   if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(SDDS_orig);
+    if (!SDDS_Terminate(SDDS_dataset))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return 1;
   }
 
@@ -616,7 +624,11 @@ long ConvertSDDSsingleColumnImage(SDDS_DATASET *SDDS_orig, SDDS_DATASET *SDDS_da
   if (var2Name)
     free(var2Name);
   if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(SDDS_orig);
+    if (!SDDS_Terminate(SDDS_dataset))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return 1;
   }
   return (0);

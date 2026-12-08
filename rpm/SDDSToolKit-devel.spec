@@ -6,9 +6,9 @@ URL:		https://www.aps.anl.gov/Accelerator-Operations-Physics
 Packager:	Robert Soliday <soliday@aps.anl.gov>
 Prefix:		/usr/lib64
 Autoreq:	0
-Version:	5.12
+Version:	6.0.0
 Release:	1
-Source:		SDDSToolKit-devel-5.12.tar.gz
+Source:		SDDSToolKit-devel-6.0.0.tar.gz
 
 %define debug_package %{nil}
 %undefine __check_files
@@ -38,6 +38,8 @@ install -m 644 SDDS.hpp %{buildroot}%{_includedir}/SDDS/SDDS.hpp
 install -m 644 SDDS3.h %{buildroot}%{_includedir}/SDDS/SDDS3.h
 install -m 644 SDDS3Legacy.h %{buildroot}%{_includedir}/SDDS/SDDS3Legacy.h
 install -m 644 SDDStypes.h %{buildroot}%{_includedir}/SDDS/SDDStypes.h
+install -m 644 SDDSFortran.h %{buildroot}%{_includedir}/SDDS/SDDSFortran.h
+install -m 644 SDDSenum.f90 %{buildroot}%{_includedir}/SDDS/SDDSenum.f90
 install -m 644 namelist.h %{buildroot}%{_includedir}/SDDS/namelist.h
 install -m 644 matlib.h %{buildroot}%{_includedir}/SDDS/matlib.h
 install -m 644 fftpackC.h %{buildroot}%{_includedir}/SDDS/fftpackC.h
@@ -60,6 +62,8 @@ install -m 644 fftpackC.h %{buildroot}%{_includedir}/SDDS/fftpackC.h
 %{_includedir}/SDDS/SDDS3.h
 %{_includedir}/SDDS/SDDS3Legacy.h
 %{_includedir}/SDDS/SDDStypes.h
+%{_includedir}/SDDS/SDDSFortran.h
+%{_includedir}/SDDS/SDDSenum.f90
 %{_includedir}/SDDS/namelist.h
 %{_includedir}/SDDS/matlib.h
 %{_includedir}/SDDS/fftpackC.h

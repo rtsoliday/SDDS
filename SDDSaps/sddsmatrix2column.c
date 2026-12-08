@@ -343,7 +343,13 @@ int main(int argc, char **argv) {
     }
   }
   if (page == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_orig);
+    if (!SDDS_Terminate(&SDDS_dataset))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(outputfile);
     return EXIT_FAILURE;
   }
   if (!SDDS_Terminate(&SDDS_orig) || !SDDS_Terminate(&SDDS_dataset)) {

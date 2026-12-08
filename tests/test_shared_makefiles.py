@@ -1107,13 +1107,15 @@ def test_shared_linux_site_selection(build_tree, monkeypatch, repository, enviro
         "JPEG_LIB": "gcc-12.3.0/libjpeg-turbo-3.0.0-v7a5c5g/lib64/libjpeg.so",
         "FFTW3_LIB": "gcc-13.2.0/fftw-3.3.10-x5237xr/lib/libfftw3.so",
     }
+    # Swing's Ubuntu 22.04 libraries come from the LCRC stack (Makefile.rules, b756d760).
+    swing_stack = "/soft/lcrc-stack/install/linux-x86_64_v3"
     swing_libraries = {
-        "LZMA_LIB": "/soft/xz/5.2.2/lib/liblzma.so",
-        "HDF5_LIB": "/soft/hdf5/1.14.2/gcc-10.3/serial/lib/libhdf5.so",
-        "TIFF_LIB": "/soft/libtiff/4.5.1/swing/gcc10.3/lib/libtiff.so",
+        "LZMA_LIB": f"{swing_stack}/xz-5.8.3-zsm2ywtyeqxy5mjdzonu4e6ugghoynob/lib/liblzma.so",
+        "HDF5_LIB": f"{swing_stack}/hdf5-1.14.6-jrzpcccwot5lnftkyua2itfugxj7q543/lib/libhdf5.so",
+        "TIFF_LIB": f"{swing_stack}/libtiff-4.7.1-d32zduy4cq7c5mqk7fztvvxzoytejlji/lib/libtiff.so",
         "GD_LIB": "/lib/x86_64-linux-gnu/libgd.so.3",
         "JPEG_LIB": "/lib/x86_64-linux-gnu/libjpeg.so.8",
-        "FFTW3_LIB": "/soft/fftw/3.3.10/swing-gcc-9.4.0/lib/libfftw3.a",
+        "FFTW3_LIB": f"{swing_stack}/fftw-3.3.11-c7drdhl6ktqpglwftjhceyzciu23auur/lib/libfftw3.a",
     }
     for name, suffix in libraries.items():
         if expected[0] == "1":
@@ -1140,10 +1142,10 @@ def test_shared_linux_site_selection(build_tree, monkeypatch, repository, enviro
         assert values["LAPACK_LIB"] == "-llapack -lblas"
     if expected[1] == "1":
         assert values["MPI_BIN"] == "/soft/openmpi/4.1.1/swing/bin"
-        assert "-Wl,-rpath,/soft/gsl/2.7.1/gcc11.3/lib" in values["GSL_LIB"]
-        assert values["PNG_LIB"] == "/soft/libpng/1.6.41.git/swing/lib/libpng.so"
+        assert f"-Wl,-rpath,{swing_stack}/gsl-2.8-slyrp7aznbbk3c76tvwcpppba33olj7z/lib" in values["GSL_LIB"]
+        assert values["PNG_LIB"] == f"{swing_stack}/libpng-1.6.58-jat6cifzw53jml4gw3jhgs7xnmjktat6/lib/libpng.so"
         assert "-I/home/soliday/swing/build-deps/usr/include" in values["EXTRA_INC_DIRS"]
-        assert "-I/soft/libtiff/4.5.1/swing/gcc10.3/include" in values["EXTRA_INC_DIRS"]
+        assert f"-I{swing_stack}/libtiff-4.7.1-d32zduy4cq7c5mqk7fztvvxzoytejlji/include" in values["EXTRA_INC_DIRS"]
 
 
 @pytest.mark.parametrize("environment,arguments,expected", (

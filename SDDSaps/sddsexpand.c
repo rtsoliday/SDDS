@@ -235,8 +235,14 @@ int main(int argc, char **argv) {
   }
 
   /* Terminate the input and output datasets */
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_input);
+    if (!SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&SDDS_input) || !SDDS_Terminate(&SDDS_output)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     exit(EXIT_FAILURE);

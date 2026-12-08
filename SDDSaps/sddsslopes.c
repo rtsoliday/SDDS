@@ -695,8 +695,20 @@ int main(int argc, char **argv) {
     if (!SDDS_WriteTable(&outputPage))
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
-  if (ipage == 0 || SDDS_NumberOfErrors())
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (ipage == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inputPage);
+    if (coef) {
+      if (residualFile && !SDDS_Terminate(&residualPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (!SDDS_Terminate(&outputPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    if (tmpfile_used)
+      remove(outputfile);
+    return EXIT_FAILURE;
+  }
 
   if (residualFile) {
     if (!SDDS_Terminate(&residualPage))

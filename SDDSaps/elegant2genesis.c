@@ -569,8 +569,18 @@ int main(int argc, char **argv) {
     free(ypValues);
     free(pValues);
   }
-  if (retval == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (retval == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_input);
+    if (sddsOutput && !firstOne && !SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if ((removePTailsFlags & PTAILS_OUTPUT) && !SDDS_Terminate(&SDDS_pTails))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
+    return EXIT_FAILURE;
+  }
 
   if (firstOne)
     SDDS_Bomb("No data pages found in input");
@@ -599,6 +609,8 @@ int main(int argc, char **argv) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     exit(EXIT_FAILURE);
   }
+  if (tmpfile_used && !replaceFileAndBackUp(input, output))
+    exit(EXIT_FAILURE);
 
   return EXIT_SUCCESS;
 }

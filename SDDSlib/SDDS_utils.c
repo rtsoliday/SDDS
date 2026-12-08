@@ -3020,8 +3020,8 @@ void SDDS_FreeMatrix(void **ptr, int64_t dim1) {
  * @param[in]  n_strings  The number of strings to copy from the source to the target.
  *
  * @return 
- * - Returns `1` on successful copying of all strings.
- * - Returns `0` if either `source` or `target` is `NULL`, or if any string copy operation fails.
+ * - Returns `1` on successful copying of all strings, including when `n_strings` is 0 (either pointer may then be `NULL`).
+ * - Returns `0` if either `source` or `target` is `NULL` for a nonzero count, or if any string copy operation fails.
  *
  * @note 
  * - The caller is responsible for ensuring that the `target` array has sufficient space allocated.
@@ -3031,6 +3031,9 @@ void SDDS_FreeMatrix(void **ptr, int64_t dim1) {
  * @see SDDS_Malloc
  */
 int32_t SDDS_CopyStringArray(char **target, char **source, int64_t n_strings) {
+  /* Copying nothing succeeds; empty containers may pass a null data pointer. */
+  if (n_strings == 0)
+    return (1);
   if (!source || !target)
     return (0);
   while (n_strings--) {

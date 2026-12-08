@@ -359,8 +359,16 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (ipage == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (ipage == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inputPage);
+    if (inputRows && !SDDS_Terminate(&outputPage))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(outputfile);
+    return EXIT_FAILURE;
+  }
 
   if (ipage == -1 && !inputRows)
     SDDS_Bomb("No data pages found in input");

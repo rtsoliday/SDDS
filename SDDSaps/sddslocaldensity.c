@@ -591,8 +591,16 @@ int main(int argc, char **argv) {
         }
       }
     }
-    if (readCode == 0 || SDDS_NumberOfErrors())
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    if (readCode == 0 || SDDS_NumberOfErrors()) {
+      /* Still fail, but keep the pages already written readable. */
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Terminate(&SDDSin);
+      if (!SDDS_Terminate(&SDDSout))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (kdeGridOutput && !SDDS_Terminate(&SDDSkde))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      return EXIT_FAILURE;
+    }
     if (kdeFlags & KDE_SPAN_PAGES && pass != 3) {
       if (verbose)
         fprintf(stderr, "Closing input file %s and reopening for second pass\n", input);

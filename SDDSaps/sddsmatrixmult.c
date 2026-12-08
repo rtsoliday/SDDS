@@ -231,11 +231,29 @@ int main(int argc, char **argv) {
   /* Process data pages */
   while (1) {
     ipage1 = SDDS_ReadTable(&input1Page);
-    if (ipage1 == 0)
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    if (ipage1 == 0) {
+      /* Still fail, but keep the pages already written readable. */
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Terminate(&input1Page);
+      SDDS_Terminate(&input2Page);
+      if (!SDDS_Terminate(&outputPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (tmpfile_used)
+        remove(outputfile);
+      return EXIT_FAILURE;
+    }
     ipage2 = SDDS_ReadTable(&input2Page);
-    if (ipage2 == 0)
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+    if (ipage2 == 0) {
+      /* Still fail, but keep the pages already written readable. */
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Terminate(&input1Page);
+      SDDS_Terminate(&input2Page);
+      if (!SDDS_Terminate(&outputPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (tmpfile_used)
+        remove(outputfile);
+      return EXIT_FAILURE;
+    }
     if ((reuse && (ipage1 < 0 && ipage2 < 0)) ||
         (!reuse && (ipage1 < 0 || ipage2 < 0)))
       break;

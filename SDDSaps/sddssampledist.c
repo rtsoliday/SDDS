@@ -604,8 +604,14 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Beginning page loop\n");
     if (mainInputOpened) {
       int32_t readCode = SDDS_ReadPage(&SDDSin);
-      if (readCode == 0)
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      if (readCode == 0) {
+        /* Still fail, but keep the pages already written readable. */
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        SDDS_Terminate(&SDDSin);
+        if (!SDDS_Terminate(&SDDSout))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        return EXIT_FAILURE;
+      }
       if (readCode < 0)
         break;
     }
@@ -628,8 +634,12 @@ int main(int argc, char **argv) {
     }
     /* Errors in any input must take precedence over EOF in another input. */
     for (i = 0; i < seqRequests; i++)
-      if ((seqRequest[i].flags & SEQ_DATAFILE) && dataFilePageStatus[i] == 0)
+      if ((seqRequest[i].flags & SEQ_DATAFILE) && dataFilePageStatus[i] == 0) {
+        /* Still fail, but keep the pages already written readable. */
+        if (!SDDS_Terminate(&SDDSout))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return EXIT_FAILURE;
+      }
     for (i = 0; i < seqRequests; i++)
       if ((seqRequest[i].flags & SEQ_DATAFILE) && dataFilePageStatus[i] <= 0)
         break;

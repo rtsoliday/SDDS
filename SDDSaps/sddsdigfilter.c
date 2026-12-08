@@ -468,10 +468,20 @@ int main(int argc, char *argv[]) {
     if (!SDDS_WritePage(&SDDS_output))
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
-  if (readCode == 0 || SDDS_NumberOfErrors())
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_input);
+    if (!SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfileUsed)
+      remove(outputfile);
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&SDDS_input) || !SDDS_Terminate(&SDDS_output))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (tmpfileUsed && !replaceFileAndBackUp(inputfile, outputfile))
+    return EXIT_FAILURE;
   for (i = 0; i < totalStages; i++) {
     for (j = 0; j < stage[i].numFilters; j++) {
       switch (stage[i].type[j]) {

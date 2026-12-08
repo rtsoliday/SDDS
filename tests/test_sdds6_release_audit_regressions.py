@@ -1,0 +1,145 @@
+"""Regressions for the SDDS 6.0.0 release-audit blockers."""
+
+import subprocess
+
+import pytest
+
+from sdds_test_utils import BIN_DIR
+
+
+def run(tool, *args, check=True):
+  if not (BIN_DIR / tool).exists():
+    pytest.skip(f"{tool} not built")
+  result = subprocess.run([str(BIN_DIR / tool), *map(str, args)], capture_output=True,
+                          text=True, encoding="utf8", timeout=60)
+  if check:
+    assert result.returncode == 0, result.stderr
+  return result
+
+
+def stream(path, *args):
+  return run("sdds2stream", path, *args).stdout.split()
+
+
+@pytest.mark.parametrize("suffix", ["", ".gz"])
+def test_sdds6_copy_does_not_declare_inherited_header_lines(tmp_path, suffix):
+  """F-001: a copied layout must not declare additional header lines it never writes."""
+  source, output = tmp_path / "legacy.sdds", tmp_path / f"enum.sdds{suffix}"
+  source.write_text("SDDS1\n&parameter name=gain, type=double &end\n"
+                    "&parameter name=offset, type=double &end\n"
+                    "&column name=state, type=long &end\n&column name=x, type=double &end\n"
+                    "&data mode=ascii, additional_header_lines=1 &end\n"
+                    "instrument banner line\n1.5\n2.5\n3\n0 10.0\n1 20.0\n0 30.0\n",
+                    encoding="utf8")
+  run("sddscast", source, output, "-cast=column,state,long,enum",
+      "-enumValues=column,state,0:OFF,1:ON")
+  assert [float(v) for v in stream(output, "-parameters=gain,offset")] == [1.5, 2.5]
+  assert stream(output, "-rows") == ["3", "rows"]
+  assert stream(output, "-columns=state", "-noquotes") == ["OFF", "ON", "OFF"]
+  assert [float(v) for v in stream(output, "-columns=x")] == [10.0, 20.0, 30.0]
+
+
+@pytest.mark.parametrize("mode,pages", [("-append", 2), ("-append=merge", 1)])
+def test_append_keeps_byte_order_of_non_native_file(tmp_path, mode, pages):
+  """F-005: pages appended to a non-native SDDS1 file must use that file's byte order."""
+  native, swapped = tmp_path / "native.sdds", tmp_path / "swapped.sdds"
+  run("sddsmakedataset", native, "-column=x,type=double", "-data=1,2,3")
+  run("sddsendian", native, swapped)
+  run("sddsmakedataset", swapped, mode, "-column=x,type=double", "-data=4,5")
+  assert [float(v) for v in stream(swapped, "-columns=x")] == [1, 2, 3, 4, 5]
+  assert stream(swapped, "-npages", "-noquotes")[0] == str(pages)
+
+
+@pytest.mark.parametrize("fit_range", [None, "-fitRange=-5,5"])
+def test_lorentzian_fit_column_follows_curve(tmp_path, fit_range):
+  """F-035: with -fitRange the fit column used freed, filtered abscissa values."""
+  source, output = tmp_path / "lorentzian.sdds", tmp_path / "fit.sdds"
+  run("sddssequence", source, "-define=x,type=double", "-sequence=begin=-10,end=10,number=41")
+  run("sddsprocess", source, "-noWarnings",
+      "-define=column,y,1 2 x 0.5 - 1.5 / sqr 1 + / +,type=double")
+  run("sddslorentzianfit", source, output, "-columns=x,y", *([fit_range] if fit_range else []))
+  x = [float(v) for v in stream(output, "-columns=x")]
+  fit = [float(v) for v in stream(output, "-columns=yFit")]
+  assert len(fit) == 41
+  expected = [1 + 2 / (1 + ((value - 0.5) / 1.5) ** 2) for value in x]
+  assert max(abs(a - b) for a, b in zip(fit, expected)) < 1e-3
+
+
+TRUNCATED_INPUT_PROGRAMS = {
+  "sddshist": ["-dataColumn=y", "-bins=20"],
+  "sddsderiv": ["-differentiate=y", "-versus=x"],
+  "sddscorrelate": ["-columns=x,y"],
+  "sddsrowstats": ["-mean=average,x,y"],
+  "sddsoutlier": ["-columns=y", "-stDevLimit=100"],
+  "sddssmooth": ["-columns=y"],
+  "sddslorentzianfit": ["-columns=x,y"],
+}
+
+
+@pytest.fixture
+def truncated_pages(tmp_path):
+  """Four binary pages of a Lorentzian whose last page is cut short, as a live logger leaves it."""
+  page, combined = tmp_path / "page.sdds", tmp_path / "combined.sdds"
+  run("sddssequence", page, "-define=x,type=double", "-sequence=begin=-10,end=10,number=400")
+  run("sddsprocess", page, "-noWarnings",
+      "-define=column,y,1 2 x 0.5 - 1.5 / sqr 1 + / +,type=double")
+  run("sddscombine", page, page, page, page, combined)
+  assert stream(combined, "-npages", "-noquotes")[0] == "4"
+  data = combined.read_bytes()
+  truncated = tmp_path / "truncated.sdds"
+  truncated.write_bytes(data[:-300])
+  return truncated
+
+
+@pytest.mark.parametrize("program", sorted(TRUNCATED_INPUT_PROGRAMS))
+@pytest.mark.parametrize("suffix", ["", ".gz"])
+def test_truncated_input_keeps_complete_output_pages(tmp_path, truncated_pages, program, suffix):
+  """F-002: a read error still fails, but the pages already written stay readable."""
+  output = tmp_path / f"out.sdds{suffix}"
+  result = run(program, truncated_pages, output, *TRUNCATED_INPUT_PROGRAMS[program], check=False)
+  assert result.returncode == 1, result.stderr
+  assert stream(output, "-npages", "-noquotes")[0] == "3"
+
+
+@pytest.mark.parametrize("program", sorted(TRUNCATED_INPUT_PROGRAMS))
+def test_truncated_input_never_replaces_file_in_place(tmp_path, truncated_pages, program):
+  """F-002: in-place mode must leave the input and its directory untouched on a read error."""
+  before = truncated_pages.read_bytes()
+  names = sorted(path.name for path in tmp_path.iterdir())
+  result = run(program, truncated_pages, *TRUNCATED_INPUT_PROGRAMS[program], check=False)
+  assert result.returncode == 1, result.stderr
+  assert truncated_pages.read_bytes() == before
+  assert sorted(path.name for path in tmp_path.iterdir()) == names
+
+
+def test_mpfit_compressed_output_is_complete(tmp_path):
+  """F-038: sddsmpfit never closed its outputs, so compressed output was left empty."""
+  source, output = tmp_path / "line.sdds", tmp_path / "fit.sdds.gz"
+  run("sddssequence", source, "-define=x,type=double", "-sequence=begin=0,end=10,number=11")
+  run("sddsprocess", source, "-noWarnings", "-define=column,y,x 2 * 1 +,type=double")
+  run("sddsmpfit", source, output, "-independent=x", "-dependent=y", "-terms=2")
+  assert stream(output, "-rows") == ["11", "rows"]
+
+
+IN_PLACE_PROGRAMS = {
+  "sddsshift": ["-columns=y", "-shift=1"],
+  "sddsdigfilter": ["-columns=x,y", "-proportional=2"],
+  "elegant2genesis": ["-totalCharge=1e-9", "-slices=10"],
+}
+
+
+@pytest.mark.parametrize("program", sorted(IN_PLACE_PROGRAMS))
+def test_in_place_run_replaces_input(tmp_path, program):
+  """F-039: given one file name, the result replaces the input and the input is kept as a backup."""
+  source = tmp_path / "beam.sdds"
+  run("sddssequence", source, "-define=i,type=double", "-sequence=begin=0,end=99,number=100")
+  run("sddsprocess", source, "-noWarnings", "-define=column,x,i 1e-6 *,type=double",
+      "-define=column,y,i 0.53 * sin 1e-4 *,type=double", "-define=column,xp,i 0.71 * cos 1e-5 *,type=double",
+      "-define=column,yp,i 0.29 * cos 1e-5 *,type=double", "-define=column,t,i 1e-15 *,type=double",
+      "-define=column,p,1000 i 100 / +,type=double", "-define=column,particleID,i 1 +,type=long")
+  (tmp_path / "beam.sdds~").unlink()
+  before = source.read_bytes()
+  run(program, source, *IN_PLACE_PROGRAMS[program])
+  assert sorted(path.name for path in tmp_path.iterdir()) == ["beam.sdds", "beam.sdds~"]
+  assert (tmp_path / "beam.sdds~").read_bytes() == before
+  assert source.read_bytes() != before

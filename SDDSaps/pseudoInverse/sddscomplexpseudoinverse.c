@@ -1156,8 +1156,26 @@ int main(int argc, char **argv)
       report_stats(stderr,"\nAt the end of the loop.\n");
     }
   } /*end of page reading loop */
-  if (ipage == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (ipage == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inputPage);
+    if (rowsFirstPage) {
+      if (!SDDS_Terminate(&outputPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (uFile && !SDDS_Terminate(&uPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (vFile && !SDDS_Terminate(&vPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (sFile && !SDDS_Terminate(&sPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (reconstructFile && !SDDS_Terminate(&reconstructPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    if (tmpfile_used)
+      remove(outputfile);
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&inputPage) || !SDDS_Terminate(&outputPage))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   if (multiplyFile && !SDDS_Terminate(&multiplyPage))

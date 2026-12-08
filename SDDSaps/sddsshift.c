@@ -314,12 +314,20 @@ int main(int argc, char *argv[]) {
   }
 
   if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_input);
+    if (!SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmp_file_used)
+      remove(outputfile);
     return EXIT_FAILURE;
   }
   if (!SDDS_Terminate(&SDDS_input) || !SDDS_Terminate(&SDDS_output)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
+  if (tmp_file_used && !replaceFileAndBackUp(inputfile, outputfile))
+    return EXIT_FAILURE;
 
   free_scanargs(&s_arg, argc);
   return EXIT_SUCCESS;

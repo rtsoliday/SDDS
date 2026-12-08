@@ -736,7 +736,13 @@ int main(int argc, char **argv) {
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
   if (code == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inData);
+    if (!SDDS_Terminate(&outData))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpFileUsed)
+      remove(output);
     return EXIT_FAILURE;
   }
   free_scanargs(&scanned, argc);

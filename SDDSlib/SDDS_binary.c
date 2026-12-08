@@ -777,7 +777,8 @@ int32_t SDDS_WriteBinaryPage(SDDS_DATASET *SDDS_dataset) {
   SDDS_FILEBUFFER *fBuffer;
   char *outputEndianess = NULL;
 
-  if (SDDS_dataset->layout.version == 6 && SDDS_dataset->layout.byteOrderDeclared &&
+  /* Honour the declared order of any version, so pages appended to a non-native file match it. */
+  if (SDDS_dataset->layout.byteOrderDeclared &&
       ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
     return SDDS_WriteNonNativeBinaryPage(SDDS_dataset);
   if (SDDS_dataset->layout.version != 6 && (outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {
@@ -1107,7 +1108,8 @@ int32_t SDDS_UpdateBinaryPage(SDDS_DATASET *SDDS_dataset, uint32_t mode) {
   SDDS_FILEBUFFER *fBuffer;
   char *outputEndianess = NULL;
 
-  if (SDDS_dataset->layout.version == 6 && SDDS_dataset->layout.byteOrderDeclared &&
+  /* Honour the declared order of any version, so pages appended to a non-native file match it. */
+  if (SDDS_dataset->layout.byteOrderDeclared &&
       ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
     return SDDS_UpdateNonNativeBinaryPage(SDDS_dataset, mode);
   if (SDDS_dataset->layout.version != 6 && (outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {

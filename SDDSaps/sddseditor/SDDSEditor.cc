@@ -1111,6 +1111,25 @@ static bool validateFieldLength(QWidget *parent, int32_t fieldLength, int32_t ty
   return false;
 }
 
+/*
+ * SDDS also refuses to define or copy a definition whose format string does
+ * not suit its type, so such a change would leave nothing that can be saved
+ * or undone.  An empty format means the default and suits every type.
+ */
+static bool formatSuitsType(const char *format, int32_t type) {
+  return !format || !*format || SDDS_VerifyPrintfFormat(format, type);
+}
+
+static bool validateFormatForType(QWidget *parent, const QString &format, int32_t type) {
+  const QByteArray text = format.toLocal8Bit();
+  if (formatSuitsType(text.constData(), type))
+    return true;
+  QMessageBox::warning(parent, QObject::tr("SDDS"),
+                       QObject::tr("Format \"%1\" is not valid for type %2")
+                           .arg(format, sddsTypeName(type)));
+  return false;
+}
+
 /** Keep the width when a type change would leave a negative field length invalid. */
 static int32_t fieldLengthForType(int32_t fieldLength, int32_t type) {
   return fieldLength < 0 && type != SDDS_STRING ? -fieldLength : fieldLength;
@@ -10671,6 +10690,8 @@ void SDDSEditor::editParameterAttributes() {
   if (!definitionTextEncodable(this, {symbol.text(), units.text(), desc.text(), fmt.text()}))
     return;
   const int32_t tval = typeGroup.checkedId();
+  if (!validateFormatForType(this, fmt.text(), tval))
+    return;
   if (!fixed.text().isEmpty() &&
       !validateTextForType(fixed.text(), tval, false)) {
     QMessageBox::warning(this, tr("SDDS"),
@@ -10852,6 +10873,8 @@ void SDDSEditor::editColumnAttributesAt(int col) {
     return;
   if (!validateFieldLength(this, length.value(), typeGroup.checkedId()))
     return;
+  if (!validateFormatForType(this, fmt.text(), typeGroup.checkedId()))
+    return;
   if (!dataset.original_layout.column_definition ||
       col >= dataset.original_layout.n_columns) {
     QMessageBox::warning(this, tr("SDDS"),
@@ -11013,6 +11036,8 @@ void SDDSEditor::editArrayAttributesAt(int col) {
     return;
   if (!validateFieldLength(this, length.value(), typeGroup.checkedId()))
     return;
+  if (!validateFormatForType(this, fmt.text(), typeGroup.checkedId()))
+    return;
   int32_t dimCnt = dimsCount.value();
   for (const PageStore &pd : pages) {
     if (col >= pd.arrays.size())
@@ -11155,6 +11180,12 @@ void SDDSEditor::changeParameterType(int row) {
                          tr("Saved parameter layout is inconsistent"));
     return;
   }
+  if (!formatSuitsType(dataset.layout.parameter_definition[row].format_string, sddsType)) {
+    QMessageBox::warning(this, tr("SDDS"),
+                         tr("Format \"%1\" is not valid for type %2. Change or clear it in Attributes, where the type can be changed at the same time.")
+                             .arg(QString::fromLocal8Bit(dataset.layout.parameter_definition[row].format_string), newType));
+    return;
+  }
   StructuralSnapshot before;
   if (!captureStructuralSnapshot(this, &before))
     return;
@@ -11239,6 +11270,12 @@ void SDDSEditor::changeColumnType(int column) {
       column >= dataset.original_layout.n_columns) {
     QMessageBox::warning(this, tr("SDDS"),
                          tr("Saved column layout is inconsistent"));
+    return;
+  }
+  if (!formatSuitsType(dataset.layout.column_definition[column].format_string, sddsType)) {
+    QMessageBox::warning(this, tr("SDDS"),
+                         tr("Format \"%1\" is not valid for type %2. Change or clear it in Attributes, where the type can be changed at the same time.")
+                             .arg(QString::fromLocal8Bit(dataset.layout.column_definition[column].format_string), newType));
     return;
   }
   StructuralSnapshot before;
@@ -12401,6 +12438,12 @@ void SDDSEditor::changeArrayType(int column) {
       column >= dataset.original_layout.n_arrays) {
     QMessageBox::warning(this, tr("SDDS"),
                          tr("Saved array layout is inconsistent"));
+    return;
+  }
+  if (!formatSuitsType(dataset.layout.array_definition[column].format_string, sddsType)) {
+    QMessageBox::warning(this, tr("SDDS"),
+                         tr("Format \"%1\" is not valid for type %2. Change or clear it in Attributes, where the type can be changed at the same time.")
+                             .arg(QString::fromLocal8Bit(dataset.layout.array_definition[column].format_string), newType));
     return;
   }
   StructuralSnapshot before;

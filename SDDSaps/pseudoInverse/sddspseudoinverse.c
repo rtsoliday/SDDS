@@ -664,7 +664,23 @@ int main(int argc, char **argv) {
 #if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
       mpage = SDDS_ReadPage(&multiplyPage);
       if (mpage == 0 || SDDS_NumberOfErrors()) {
+        /* Still fail, but keep the pages already written readable. */
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        SDDS_Terminate(&inputPage);
+        if (ipage > 1) {
+          if (!SDDS_Terminate(&outputPage))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+          if (uFile && !SDDS_Terminate(&uPage))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+          if (vFile && !SDDS_Terminate(&vPage))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+          if (sFile && !SDDS_Terminate(&sPage))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+          if (reconstructFile && !SDDS_Terminate(&reconstructPage))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        }
+        if (tmpfile_used)
+          remove(outputfile);
         return EXIT_FAILURE;
       }
       if (mpage < 0) {
@@ -2131,7 +2147,23 @@ int main(int argc, char **argv) {
   }
 
   if (ipage == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inputPage);
+    if (rowsFirstPage) {
+      if (!SDDS_Terminate(&outputPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (uFile && !SDDS_Terminate(&uPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (vFile && !SDDS_Terminate(&vPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (sFile && !SDDS_Terminate(&sPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (reconstructFile && !SDDS_Terminate(&reconstructPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    if (tmpfile_used)
+      remove(outputfile);
     return EXIT_FAILURE;
   }
   if (!SDDS_Terminate(&inputPage) || !SDDS_Terminate(&outputPage))

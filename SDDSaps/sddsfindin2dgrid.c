@@ -340,8 +340,14 @@ int main(int argc, char **argv) {
 
     if (needPage) {
       readCode = SDDS_ReadPage(&SDDSin);
-      if (readCode == 0)
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      if (readCode == 0) {
+        /* Still fail, but keep the pages already written readable. */
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        SDDS_Terminate(&SDDSin);
+        if (!SDDS_Terminate(&SDDSout))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        return EXIT_FAILURE;
+      }
       if (readCode < 0) {
         if (!restarted) {
           SDDS_Bomb("Too few pages in input file for number of location requests.\n");

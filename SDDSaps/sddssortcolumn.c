@@ -377,8 +377,16 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&sdds_input);
+    if (!SDDS_Terminate(&sdds_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
+    return EXIT_FAILURE;
+  }
 
   if (!SDDS_Terminate(&sdds_input) || !SDDS_Terminate(&sdds_output)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);

@@ -2499,6 +2499,77 @@ public:
     require(failures == 0, "additional editor bug regressions");
   }
 
+  /** Release-audit blockers: pages without rows and formats a new type cannot print still save. */
+  static void releaseAuditSaves(const QString &root) {
+    int failures = 0;
+    auto check = [&](bool ok, const char *label) {
+      fprintf(stdout, "%s %s\n", ok ? "PASS" : "FAIL", label);
+      if (!ok)
+        ++failures;
+    };
+    const QString emptyPage = root + "/empty-string-page.sdds";
+    putFile(emptyPage, "SDDS1\n&column name=S, type=string &end\n&column name=V, type=double &end\n"
+                       "&data mode=ascii &end\n2\nab 1\ncd 2\n0\n1\nef 3\n");
+    for (bool ascii : {true, false}) {
+      SDDSEditor editor;
+      require(editor.loadFile(emptyPage), "load a page without rows");
+      editor.asciiBtn->setChecked(ascii);
+      editor.binaryBtn->setChecked(!ascii);
+      const QString saved = root + (ascii ? "/empty-string-page-ascii.sdds" : "/empty-string-page-binary.sdds");
+      const bool ok = editor.writeFile(saved);
+      check(ok, ascii ? "ASCII save keeps a string column on a page without rows"
+                      : "binary save keeps a string column on a page without rows");
+      SDDSEditor reloaded;
+      check(ok && reloaded.loadFile(saved) && reloaded.pages.size() == 3 &&
+                reloaded.pages[1].columns.size() == 2 && reloaded.pages[1].columns[0].isEmpty() &&
+                reloaded.pages[2].columns[0] == QVector<QString>({"ef"}),
+            "a page without rows survives the round trip");
+    }
+
+    const QString formats = root + "/format-type.sdds";
+    putFile(formats, "SDDS1\n&parameter name=P, type=float, format_string=%.3e &end\n"
+                     "&column name=F, type=float, format_string=%.3e &end\n"
+                     "&data mode=ascii &end\n1.5\n2\n1.25\n2.5\n");
+    SDDSEditor editor;
+    require(editor.loadFile(formats), "load float definitions with %.3e formats");
+    acceptDialog("Column Type", [](QDialog *dialog) {
+      dialog->findChild<QComboBox *>()->setCurrentText("string");
+    });
+    editor.changeColumnType(0);
+    check(editor.dataset.layout.column_definition[0].type == SDDS_FLOAT && !editor.undoStack->canUndo(),
+          "Change Type refuses a column type its format cannot print");
+    acceptDialog("Parameter Type", [](QDialog *dialog) {
+      dialog->findChild<QComboBox *>()->setCurrentText("string");
+    });
+    editor.changeParameterType(0);
+    check(editor.dataset.layout.parameter_definition[0].type == SDDS_FLOAT && !editor.undoStack->canUndo(),
+          "Change Type refuses a parameter type its format cannot print");
+    auto chooseString = [](QDialog *dialog, bool clearFormat) {
+      if (clearFormat)
+        for (QLineEdit *field : dialog->findChildren<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly))
+          if (field->text() == "%.3e")
+            field->clear();
+      for (QRadioButton *button : dialog->findChildren<QRadioButton *>())
+        if (button->text() == "string")
+          button->setChecked(true);
+    };
+    acceptDialog("Column Attributes", [&](QDialog *dialog) { chooseString(dialog, false); });
+    editor.editColumnAttributesAt(0);
+    check(editor.dataset.layout.column_definition[0].type == SDDS_FLOAT && !editor.undoStack->canUndo(),
+          "Attributes refuses a type the format cannot print");
+    acceptDialog("Column Attributes", [&](QDialog *dialog) { chooseString(dialog, true); });
+    editor.editColumnAttributesAt(0);
+    check(editor.dataset.layout.column_definition[0].type == SDDS_STRING &&
+              !editor.dataset.layout.column_definition[0].format_string && editor.undoStack->count() == 1,
+          "Attributes changes the type and clears the format in one undoable edit");
+    check(editor.writeFile(root + "/format-type-saved.sdds"), "the retyped document still saves");
+    editor.undoStack->undo();
+    check(editor.dataset.layout.column_definition[0].type == SDDS_FLOAT &&
+              QString::fromLocal8Bit(editor.dataset.layout.column_definition[0].format_string) == "%.3e",
+          "undo restores the type and the format");
+    require(failures == 0, "release audit editor regressions");
+  }
+
   /** Reproduce data-loss cases across formulas, clipboard, export and pending undo. */
   static void dataPreservation(const QString &root) {
     int failures = 0;
@@ -6064,6 +6135,7 @@ int main(int argc, char **argv) {
   SDDSEditorTests::pendingTableActions();
   SDDSEditorTests::multilineSave(artifacts.path());
   SDDSEditorTests::additionalBugFixes();
+  SDDSEditorTests::releaseAuditSaves(artifacts.path());
   SDDSEditorTests::dataPreservation(artifacts.path());
   SDDSEditorTests::editingSafety(artifacts.path());
   SDDSEditorTests::panelSizing(artifacts.path());

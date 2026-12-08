@@ -1124,8 +1124,29 @@ int main(int argc, char **argv) {
         free(sy0[colIndex]);
     }
   }
-  if (readCode == 0 || SDDS_NumberOfErrors())
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDSin);
+    if (outputInitialized) {
+      if (!SDDS_Terminate(&SDDSout))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (infoFile && !SDDS_Terminate(&SDDSoutInfo))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (evalParameters.file && !SDDS_Terminate(&evalParameters.dataset))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    return EXIT_FAILURE;
+  }
+  /* Close every output, or compressed files are left empty. */
+  if (!SDDS_Terminate(&SDDSin) ||
+      (outputInitialized &&
+       (!SDDS_Terminate(&SDDSout) ||
+        (infoFile && !SDDS_Terminate(&SDDSoutInfo)) ||
+        (evalParameters.file && !SDDS_Terminate(&evalParameters.dataset))))) {
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
   return (EXIT_SUCCESS);
 }
 

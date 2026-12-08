@@ -577,8 +577,14 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (retval == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (retval == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&InputTable);
+    if (!SDDS_Terminate(&OutputTable))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
 
   if (!SDDS_Terminate(&InputTable) || !SDDS_Terminate(&OutputTable)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);

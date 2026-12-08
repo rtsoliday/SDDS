@@ -151,8 +151,18 @@ int main(int argc, char **argv) {
     page++;
   }
 
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&sdds_orig);
+    if (page) {
+      if (!SDDS_Terminate(&sdds_out1))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (!SDDS_Terminate(&sdds_out2))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&sdds_orig)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     free_data_memory(data, output_columns, z_dim, y_dim);

@@ -459,8 +459,14 @@ int main(int argc, char **argv) {
     free(eventRefData);
   }
 
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inTable);
+    if (outputInitialized && !SDDS_Terminate(&outTable))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
   if (!outputInitialized)
     SDDS_Bomb("No data pages found in input");
 

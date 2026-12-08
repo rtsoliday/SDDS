@@ -459,8 +459,16 @@ int main(int argc, char **argv) {
     if (controlNameIndexData)
       free(controlNameIndexData);
   }
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_input);
+    if (!SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
+    return EXIT_FAILURE;
+  }
   if (rowdata)
     free(rowdata);
   if (origToNewIndex)

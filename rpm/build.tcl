@@ -4,7 +4,7 @@ exec tclsh "$0" "$@"
 
 set dir [pwd]
 
-set version 5.12
+set version 6.0.0
 set name SDDSToolKit-$version
 puts "Building $name RPM"
 
@@ -47,7 +47,7 @@ foreach f $libFiles {
   exec chmod a-wx $f
   exec cp -f $f $env(HOME)/rpmbuild/BUILD/${name}/
 }
-set incFiles [concat [glob ../include/*.h] [glob ../include/*.hpp]]
+set incFiles [concat [glob ../include/*.h] [glob ../include/*.hpp] [glob ../include/*.f90]]
 foreach f $incFiles {
   exec chmod a+r $f
   exec chmod a-wx $f

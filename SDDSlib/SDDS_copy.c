@@ -233,6 +233,8 @@ int32_t SDDS_CopyLayout(SDDS_DATASET *SDDS_target, SDDS_DATASET *SDDS_source) {
   target->data_mode = source->data_mode;
   target->data_mode.no_row_counts = 0;
   target->data_mode.fixed_row_count = 0;
+  /* Writers never emit the extra header lines, so a copy must not declare them. */
+  target->data_mode.additional_header_lines = 0;
   target->data_mode.column_memory_mode = DEFAULT_COLUMN_MEMORY_MODE;
   target->layout_written = 0;
   target->byteOrderDeclared = 0;

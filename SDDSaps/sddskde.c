@@ -267,7 +267,13 @@ int main(int argc, char **argv) {
   }
 
   if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&sdds_in);
+    if (!SDDS_Terminate(&sdds_out))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output_file);
     return EXIT_FAILURE;
   }
   free(pdf);

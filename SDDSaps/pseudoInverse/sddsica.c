@@ -1501,8 +1501,26 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (readCode == 0 || SDDS_NumberOfErrors())
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inputPage);
+    if (ipage) {
+      if (!SDDS_Terminate(&outputPageA))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (icaSFile && !SDDS_Terminate(&outputPageS))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (uFile && !SDDS_Terminate(&uPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (vFile && !SDDS_Terminate(&vPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (sFile && !SDDS_Terminate(&sPage))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    if (tmpfile_used)
+      remove(outputfile);
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&inputPage) || !SDDS_Terminate(&outputPageA))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   if (tmpfile_used && !replaceFileAndBackUp(inputfile, outputfile))

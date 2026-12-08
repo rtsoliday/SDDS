@@ -279,7 +279,11 @@ int main(int argc, char **argv) {
   }
 
   if (page_returned == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&in_set);
+    if (!SDDS_Terminate(&out_set))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return EXIT_FAILURE;
   }
   if (!SDDS_Terminate(&in_set) || !SDDS_Terminate(&out_set)) {

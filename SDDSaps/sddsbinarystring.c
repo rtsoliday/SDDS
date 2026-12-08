@@ -277,7 +277,13 @@ int main(int argc, char **argv) {
 
   /* Finalize and clean up */
   if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&sdds_orig);
+    if (!SDDS_Terminate(&sdds_dataset))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
     return EXIT_FAILURE;
   }
   if (!SDDS_Terminate(&sdds_orig) || !SDDS_Terminate(&sdds_dataset))

@@ -396,8 +396,16 @@ int main(int argc, char **argv) {
     free(outScale);
     free(outOrdinate);
   }
-  if (readCode == 0 || SDDS_NumberOfErrors())
-    SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+  if (readCode == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&dataDataSet);
+    if (!SDDS_Terminate(&outDataSet))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(outFile);
+    return EXIT_FAILURE;
+  }
 
   if (!SDDS_Terminate(&modDataSet) ||
       (valFlags && !SDDS_Terminate(&valDataSet)) ||

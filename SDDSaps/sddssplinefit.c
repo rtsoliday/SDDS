@@ -903,8 +903,20 @@ int main(int argc, char **argv) {
     gsl_multifit_linear_free(mw);
   }
 
-  if (readCode == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (readCode == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDSin);
+    if (outputInitialized) {
+      if (!SDDS_Terminate(&SDDSout))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (infoFile && !SDDS_Terminate(&SDDSoutInfo))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      if (evalParameters.file && !SDDS_Terminate(&evalParameters.dataset))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    }
+    return EXIT_FAILURE;
+  }
   if (yFit)
     free(yFit);
   if (outputInitialized) {

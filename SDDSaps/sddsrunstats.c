@@ -490,7 +490,11 @@ int main(int argc, char **argv) {
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
   if (code == 0 || SDDS_NumberOfErrors()) {
+    /* Still fail, but keep the pages already written readable. */
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&inData);
+    if (!SDDS_Terminate(&outData))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     return EXIT_FAILURE;
   }
   if (SDDS_Terminate(&inData) != 1) {

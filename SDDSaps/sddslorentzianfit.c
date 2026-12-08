@@ -477,7 +477,7 @@ int main(int argc, char **argv) {
     fitData = trealloc(fitData, sizeof(*fitData) * nData);
     residualData = trealloc(residualData, sizeof(*residualData) * nData);
     for (i = result = 0; i < nData; i++) {
-      fitData[i] = a[BASELINE_INDEX] + a[HEIGHT_INDEX] / (1 + sqr((xDataFit[i] - a[CENTER_INDEX]) / a[GAMMA_INDEX]));
+      fitData[i] = a[BASELINE_INDEX] + a[HEIGHT_INDEX] / (1 + sqr((xData[i] - a[CENTER_INDEX]) / a[GAMMA_INDEX]));
       residualData[i] = yData[i] - fitData[i];
       result += sqr(residualData[i]);
     }
@@ -529,8 +529,14 @@ int main(int argc, char **argv) {
     if (residualData)
       free(residualData);
   }
-  if (retval == 0)
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+  if (retval == 0) {
+    /* Still fail, but keep the pages already written readable. */
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&InputTable);
+    if (!SDDS_Terminate(&OutputTable))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
 
   if (!SDDS_Terminate(&InputTable) || !SDDS_Terminate(&OutputTable)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);

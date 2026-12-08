@@ -1049,8 +1049,14 @@ int main(int argc, char **argv) {
         }
       }
       for (z = 0; z < referfiles; z++) {
-        if (refReadCode[z] == 0)
+        if (refReadCode[z] == 0) {
+          /* Still fail, but keep the pages already written readable. */
+          if (!SDDS_Terminate(&SDDS_output))
+            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+          if (tmpfile_used)
+            remove(output);
           exit(EXIT_FAILURE);
+        }
       }
     } else {
       for (z = 0; z < referfiles; z++)
@@ -1450,8 +1456,14 @@ int main(int argc, char **argv) {
   }
 
   if (retval1 == 0) {
+    /* Still fail, but keep the pages already written readable. */
     fprintf(stderr, "Error reading input file %s\n", input1 ? input1 : "stdin");
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_1);
+    if (!SDDS_Terminate(&SDDS_output))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
     exit(EXIT_FAILURE);
   }
 

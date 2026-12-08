@@ -6,9 +6,9 @@ URL:		https://www.aps.anl.gov/Accelerator-Operations-Physics
 Packager:	Robert Soliday <soliday@aps.anl.gov>
 Prefix:		%{_bindir}
 Autoreq:	0
-Version:	5.12
+Version:	6.0.0
 Release:	1
-Source:		SDDSToolKit-5.12.tar.gz
+Source:		SDDSToolKit-6.0.0.tar.gz
 
 %define debug_package %{nil}
 %undefine __check_files
@@ -100,6 +100,7 @@ install -s -m 755 sddskde %{buildroot}%{_bindir}/sddskde
 install -s -m 755 sddskde2d %{buildroot}%{_bindir}/sddskde2d
 install -s -m 755 sddslocaldensity %{buildroot}%{_bindir}/sddslocaldensity
 install -s -m 755 sddsgroupedenvelope %{buildroot}%{_bindir}/sddsgroupedenvelope
+install -s -m 755 sddslockin %{buildroot}%{_bindir}/sddslockin
 install -s -m 755 sddsmakedataset %{buildroot}%{_bindir}/sddsmakedataset
 install -s -m 755 sddsmatrixmult %{buildroot}%{_bindir}/sddsmatrixmult
 install -s -m 755 sddsmatrixop %{buildroot}%{_bindir}/sddsmatrixop
@@ -238,6 +239,7 @@ install -s -m 755 wfm2sdds %{buildroot}%{_bindir}/wfm2sdds
 %{_bindir}/sddskde2d
 %{_bindir}/sddslocaldensity
 %{_bindir}/sddsgroupedenvelope
+%{_bindir}/sddslockin
 %{_bindir}/sddsmakedataset
 %{_bindir}/sddsmatrixmult
 %{_bindir}/sddsmatrixop
