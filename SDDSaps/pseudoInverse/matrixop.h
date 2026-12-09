@@ -43,6 +43,10 @@ extern	int matrix_free(MAT *),vec_free(VEC *);
 extern  MAT *matrix_copy(MAT *);
 /* A is the input*/
 extern  MAT *matrix_transpose(MAT *A); 
+#if !defined(LAPACK) && !defined(CLAPACK) && !defined(MKL)
+/* Adapt the bundled row-major Meschach SVD to this column-major interface. */
+void matrix_svd(MAT *A, MAT **U, MAT **Vt, VEC *singularValues);
+#endif
 
 /*in following routines, mat1 and mat2 are input, no change */
 extern  MAT *matrix_add(MAT *mat1, MAT *mat2);

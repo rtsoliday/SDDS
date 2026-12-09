@@ -48,6 +48,7 @@
 #include "scan.h"
 #include "SDDS.h"
 #include <sys/types.h>
+#include <stdint.h>
 
 /* Enumeration for option types */
 enum option_type {
@@ -127,19 +128,19 @@ void SetupOutputFile(char *outputFile, SDDS_DATASET *outData);
 
 /* Stack Definitions */
 #define STACKSIZE 2000
-long treeStack1[STACKSIZE];
+intptr_t treeStack1[STACKSIZE];
 long treeStackptr1 = 0;
-long treeStack[STACKSIZE];
+intptr_t treeStack[STACKSIZE];
 long treeStackptr = 0;
 
-long push_node(long ID);
-long pop_node(void);
+long push_node(intptr_t ID);
+intptr_t pop_node(void);
 void push_sub_tree(ITE *ite);
 void push_sub_tree1(ITE *ite);
 double compute_ps(ITE *ite);
 void compute_sub_tree_ps(ITE *ite, SDDS_DATASET *outData, long treeIndex);
-long push_node1(long ID);
-long pop_node1(void);
+long push_node1(intptr_t ID);
+intptr_t pop_node1(void);
 
 /* Global Variables */
 static BASE **base = NULL;
@@ -858,7 +859,7 @@ void load_data_base(char *filename) {
     SDDS_PrintErrors(stdout, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
 }
 
-long push_node(long ID) {
+long push_node(intptr_t ID) {
   if (treeStackptr >= STACKSIZE) {
     fprintf(stderr, "Error: Stack overflow.\n");
     exit(EXIT_FAILURE);
@@ -867,7 +868,7 @@ long push_node(long ID) {
   return 1;
 }
 
-long pop_node(void) {
+intptr_t pop_node(void) {
   if (treeStackptr < 1) {
     fprintf(stderr, "Error: Too few items on stack.\n");
     exit(EXIT_FAILURE);
@@ -880,19 +881,19 @@ void print_sub_tree(ITE *ite) {
   if (!ite->base)
     return;
   push_node(ite->base->id);
-  fprintf(stdout, "%ld\n", pop_node());
+  fprintf(stdout, "%ld\n", (long)pop_node());
   left = (ITE *)ite->left;
   right = (ITE *)ite->right;
   if (!left)
     push_node(1);
   else
     push_node(left->base->id);
-  fprintf(stdout, "%ld ", pop_node());
+  fprintf(stdout, "%ld ", (long)pop_node());
   if (!right)
     push_node(0);
   else
     push_node(right->base->id);
-  fprintf(stdout, "%ld \n", pop_node());
+  fprintf(stdout, "%ld \n", (long)pop_node());
   if (left)
     print_sub_tree(left);
   if (right)
@@ -954,17 +955,17 @@ void locate_tree_id() {
 
 void push_sub_tree(ITE *ite) {
   ITE *left, *right;
-  push_node((long)ite);
+  push_node((intptr_t)ite);
   left = ite->left;
   right = ite->right;
   if (!left)
     push_node(1);
   else
-    push_node((long)left);
+    push_node((intptr_t)left);
   if (!right)
     push_node(0);
   else
-    push_node((long)right);
+    push_node((intptr_t)right);
   if (left)
     push_sub_tree(left);
   if (right)
@@ -973,7 +974,7 @@ void push_sub_tree(ITE *ite) {
 
 double compute_ps(ITE *ite) {
   ITE *left, *right, *c_ite = NULL;
-  long left_adr, right_adr;
+  intptr_t left_adr, right_adr;
   double p;
   push_sub_tree1(ite);
   while (treeStackptr1 > 0) {
@@ -1000,7 +1001,7 @@ double compute_ps(ITE *ite) {
 
 void compute_sub_tree_ps(ITE *ite, SDDS_DATASET *outData, long treeIndex) {
   ITE *t_ite;
-  long this_adr;
+  intptr_t this_adr;
   long t_bases = 0, i, index;
   BASE **t_base = NULL, *base1;
   double prob, PS;
@@ -1097,7 +1098,7 @@ void compute_sub_tree_ps(ITE *ite, SDDS_DATASET *outData, long treeIndex) {
     free(t_base);
 }
 
-long push_node1(long ID) {
+long push_node1(intptr_t ID) {
   if (treeStackptr1 >= STACKSIZE) {
     fprintf(stderr, "Error: Stack overflow in push_node1.\n");
     exit(EXIT_FAILURE);
@@ -1106,7 +1107,7 @@ long push_node1(long ID) {
   return 1;
 }
 
-long pop_node1(void) {
+intptr_t pop_node1(void) {
   if (treeStackptr1 < 1) {
     fprintf(stderr, "Error: Too few items on stack in pop_node1.\n");
     exit(EXIT_FAILURE);
@@ -1116,17 +1117,17 @@ long pop_node1(void) {
 
 void push_sub_tree1(ITE *ite) {
   ITE *left, *right;
-  push_node1((long)ite);
+  push_node1((intptr_t)ite);
   left = ite->left;
   right = ite->right;
   if (!left)
     push_node1(1);
   else
-    push_node1((long)left);
+    push_node1((intptr_t)left);
   if (!right)
     push_node1(0);
   else
-    push_node1((long)right);
+    push_node1((intptr_t)right);
   if (left)
     push_sub_tree1(left);
   if (right)

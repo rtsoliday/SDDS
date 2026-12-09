@@ -317,7 +317,7 @@ def test_invalid_enum_pages_are_not_end_of_file(tmp_path, kind, encoding, valid_
                tmp_path / "output.sdds", "-equate=id", "-take=*Value",
                f"-threads={threads}", check=False)
   assert result.returncode > 0
-  assert str(paths[bad_file]) in result.stderr
+  assert paths[bad_file].as_posix() in result.stderr.replace(chr(92), "/")
   assert "enum" in result.stderr.lower()
   assert "42" in result.stderr
 

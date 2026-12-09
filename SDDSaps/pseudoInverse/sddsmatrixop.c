@@ -100,7 +100,7 @@ sddsmatrixop provides a generic method for matrix operations.\n\
 Program by Hairong Shang. (This is version 1.0, June 2003)\n";
 
 #define MAX_PAGES 1024 /*the number of pages in a file, each page is an element of an array stack */
-long matrixStack[MAX_PAGES][STACKSIZE];
+MAT *matrixStack[MAX_PAGES][STACKSIZE];
 long matrixStackPtr[MAX_PAGES];
 /*each page of files is a stack, each stack has a maximum number size of STACKSIZE */
 /*the array size of stack is number of pages in the input file */
@@ -109,8 +109,8 @@ int32_t InitializeInputAndGetColumnNames(SDDS_DATASET *SDDS_dataset, char *filen
                                          char ***numericalColumnName, int32_t *numericalColumns);
 
 void push_matrix(char *fileName, char ***doubleColumnName, int32_t *doubleColumnNames, long isInput, short verbose);
-long push_address(long address, long index);
-long pop_address(long index);
+long push_address(MAT *address, long index);
+MAT *pop_address(long index);
 
 int main(int argc, char **argv) {
   SCANNED_ARG *s_arg;
@@ -331,8 +331,8 @@ int main(int argc, char **argv) {
         break;
       case CLO_SWAP:
         for (i = 0; i < input_pages; i++) {
-          push_address((long)B[i], i);
-          push_address((long)A[i], i);
+          push_address(B[i], i);
+          push_address(A[i], i);
         }
         push_string(matrixB);
         push_string(matrixA);
@@ -415,7 +415,7 @@ int main(int argc, char **argv) {
           SDDS_Bomb("invalid -identity option");
         /*push back the poped matrix */
         for (i = 0; i < input_pages; i++)
-          push_address((long)B[i], i);
+          push_address(B[i], i);
         push_string(matrixB);
         operationsSupplied++;
         break;
@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
       }
       if ((isBinary || isUnary) && currentOption != CLO_SWAP) {
         for (i = 0; i < input_pages; i++)
-          push_address((long)temp[i], i);
+          push_address(temp[i], i);
         push_string("Intermediate Matrix");
       }
       if (isUnary)
@@ -624,7 +624,7 @@ void push_matrix(char *fileName, char ***doubleColumnName, int32_t *doubleColumn
         fprintf(stderr, "\n");
       }
     }
-    push_address((long)matrix, pages);
+    push_address(matrix, pages);
     pages++;
     if (pages > MAX_PAGES) {
       fprintf(stderr, "The number of pages in %s file exceeds 256!\n", fileName ? fileName : "stdin");
@@ -640,7 +640,7 @@ void push_matrix(char *fileName, char ***doubleColumnName, int32_t *doubleColumn
     fprintf(stderr, "Warning: file %s has less pages than the input, its last page will be reused!\n", fileName);
     for (ipage = pages; ipage < input_pages; ipage++) {
       matrix1 = matrix_copy(matrix);
-      push_address((long)matrix1, ipage);
+      push_address(matrix1, ipage);
     }
   }
   if (!SDDS_Terminate(&inputPage))
@@ -654,7 +654,7 @@ void push_matrix(char *fileName, char ***doubleColumnName, int32_t *doubleColumn
   }
 }
 
-long push_address(long address, long index) {
+long push_address(MAT *address, long index) {
   if (index >= MAX_PAGES) {
     fputs("The index of stack exceeds the MAX_PAGES\n", stderr);
     return (0);
@@ -667,7 +667,7 @@ long push_address(long address, long index) {
   return 1;
 }
 
-long pop_address(long index) {
+MAT *pop_address(long index) {
   if (index >= MAX_PAGES) {
     fputs("The index of stack exceeds the MAX_PAGES\n", stderr);
     return (0);

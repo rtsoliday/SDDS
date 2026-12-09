@@ -23,6 +23,10 @@ if platform.system() == "Windows":
 
   def _normalize_windows_arg(arg):
     text = os.fspath(arg)
+    # SDDS definitions can contain literal drive paths as metadata. They are
+    # data, and must still pass through scanargs' backslash unescaping.
+    if any(field in text.lower() for field in ("description=", "symbol=", "units=")):
+      return text
     if text.lower().endswith(".exe") or f":{chr(92)}" not in text:
       return text
     return text.replace(chr(92), "/")

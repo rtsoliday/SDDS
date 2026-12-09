@@ -73,6 +73,7 @@
 #include "SDDS.h"
 #include "scan.h"
 #include "SDDSutils.h"
+#include <errno.h>
 
 /* Enumeration for option types */
 enum option_type {
@@ -226,11 +227,17 @@ int main(int argc, char **argv) {
           SDDS_Bomb("invalid -removeMean syntax");
         removeMean = 1;
         break;
-      case CLO_SEQUENCE:
-        if ((scanned[iArg].n_items != 2 && scanned[iArg].n_items != 4) ||
-            sscanf(scanned[iArg].list[1], "%ld", &sequencePoints) != 1 ||
-            sequencePoints < 2 || sequencePoints > MAX_FREQUENCIES)
+      case CLO_SEQUENCE: {
+        char *end;
+        long long parsedPoints;
+        if (scanned[iArg].n_items != 2 && scanned[iArg].n_items != 4)
           SDDS_Bomb("invalid -sequence syntax/value");
+        errno = 0;
+        parsedPoints = strtoll(scanned[iArg].list[1], &end, 10);
+        if (errno == ERANGE || end == scanned[iArg].list[1] || *end ||
+            parsedPoints < 2 || parsedPoints > MAX_FREQUENCIES)
+          SDDS_Bomb("invalid -sequence syntax/value");
+        sequencePoints = (long)parsedPoints;
         if (scanned[iArg].n_items == 4) {
           if (sscanf(scanned[iArg].list[2], "%lf", &sequenceStart) != 1 ||
               sscanf(scanned[iArg].list[3], "%lf", &sequenceEnd) != 1 ||
@@ -242,6 +249,7 @@ int main(int argc, char **argv) {
         if (sequenceSpacing)
           SDDS_Bomb("give only one of -sequence and -equispaced");
         break;
+      }
       case CLO_EQUISPACED:
         if ((scanned[iArg].n_items != 2 && scanned[iArg].n_items != 4) ||
             sscanf(scanned[iArg].list[1], "%lf", &sequenceSpacing) != 1 ||

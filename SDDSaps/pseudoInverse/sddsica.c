@@ -245,7 +245,7 @@ int main(int argc, char **argv) {
   char format[80];
   char *Symbol, *Root;
   VEC *SValue, *SValueUsed, *InvSValue;
-  MAT *R, *RInvt, *RInvR, *Rnewt, *U, *Ut, *V, *Vt, *newU = NULL, *newV = NULL;
+  MAT *R, *RInvt, *RInvR, *Rnewt, *U, *V, *Vt, *newU = NULL, *newV = NULL;
   MAT *A = NULL, *s = NULL, *W = NULL, *Wt = NULL;
   double el = 1e-8;
 
@@ -310,7 +310,7 @@ int main(int argc, char **argv) {
   outputColumns = 0;
   rowsPrevPage = 0;
   SValue = SValueUsed = InvSValue = (VEC *)NULL;
-  R = RInvt = RInvR = Rnewt = U = Ut = V = Vt = (MAT *)NULL;
+  R = RInvt = RInvR = Rnewt = U = V = Vt = (MAT *)NULL;
   covR = (MAT **)malloc(sizeof(*covR) * MAX_TAU);
 
   SDDS_RegisterProgramName(argv[0]);
@@ -1059,6 +1059,12 @@ int main(int argc, char **argv) {
       the column order of U and Vt matrices */
 #endif
 
+#if !defined(CLAPACK) && !defined(LAPACK) && !defined(MKL)
+    matrix_svd(R, &U, &Vt, SValue);
+    matrix_free(R);
+    R = NULL;
+#endif
+
     /*fprintf(stderr, "svd done\n");*/
 
     /* This part is common to all svd methods */
@@ -1069,11 +1075,7 @@ int main(int argc, char **argv) {
         sum = 0.0;
         for (j = 0; j < numericalColumns; j++) {
           /* note here for CLAPACK, Vt is transposed*/
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
           sum += Vt->me[j][i];
-#else
-          sum += Vt->me[i][j];
-#endif
         }
         if (fabs(sum) > 0.1 * sqrt(numericalColumns)) {
           SValue->ve[i] = 0.0;
@@ -1310,17 +1312,10 @@ int main(int argc, char **argv) {
         /* the number of rows of U depends on the method used and the
            economy mode flag.  The clearest way for determining the number of
            columns for the page is to use the matrix data itself.*/
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
         if (0 > SDDS_DefineSimpleColumns(&uPage,
                                          U->n,
                                          orthoColumnName, NULL, SDDS_DOUBLE))
           SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-#else
-        if (0 > SDDS_DefineSimpleColumns(&uPage,
-                                         Ut->m,
-                                         orthoColumnName, NULL, SDDS_DOUBLE))
-          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-#endif
         if (!SDDS_WriteLayout(&uPage))
           SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
       }
@@ -1397,7 +1392,6 @@ int main(int argc, char **argv) {
                           newColumnNamesColumn ? newColumnNamesColumn : "OriginalRows"))
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
 
-#    if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
       /* U and Vt matrix are available and their base are in column order */
       for (i = 0; i < U->n; i++)
         if (!SDDS_SetColumn(&uPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_REFERENCE,
@@ -1407,30 +1401,12 @@ int main(int argc, char **argv) {
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
       m_free(U);
       U = (MAT *)NULL;
-#    else
-      /* Only Ut and Vt are available for Meschah */
-      /* Whether economy mode or not, Ut->m (rows of Ut) is the required number of
-         columns of U to write. */
-      for (i = 0; i < Ut->m; i++)
-        if (!SDDS_SetColumn(&uPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_REFERENCE,
-                            Ut->me[i], rows, orthoColumnName[i]))
-          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-      if (!SDDS_WriteTable(&uPage))
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-      m_free(Ut);
-      Ut = (MAT *)NULL;
-#    endif
       SDDS_FreeDataPage(&uPage);
     } else {
       /* free pointers in U or Ut anyhow with -vmatrix not specified.*/
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
       m_free(U);
       U = (MAT *)NULL;
       R = (MAT *)NULL;
-#else
-      m_free(Ut);
-      Ut = (MAT *)NULL;
-#endif
     }
 
     if (vFile) {
@@ -1438,17 +1414,11 @@ int main(int argc, char **argv) {
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
 
       for (i = 0; i < numericalColumns; i++) {
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
         /* Vt->base is in column order, that is, Vt->me = V->me */
         for (j = 0; j < numericalColumns; j++)
           if (!SDDS_SetRowValues(&vPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, i,
                                  orthoColumnName[j], Vt->me[i][j], NULL))
             SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-#else
-        if (!SDDS_SetColumn(&vPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_REFERENCE,
-                            Vt->me[i], numericalColumns, orthoColumnName[i]))
-          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-#endif
         if (!SDDS_SetRowValues(&vPage, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, i,
                                oldColumnNames ? oldColumnNames : "OldColumnNames",
                                numericalColumnName[i], NULL))

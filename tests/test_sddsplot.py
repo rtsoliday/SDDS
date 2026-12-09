@@ -54,7 +54,7 @@ def run_json_sddsplot(tmp_path, output_name, extra_args, input_file=EXAMPLE):
     check=True,
   )
   assert out.exists()
-  return json.loads(out.read_text())
+  return json.loads(out.read_text(encoding="utf8"))
 
 
 @pytest.mark.skipif(not SDDSPLOT.exists(), reason="sddsplot not built")
@@ -324,7 +324,7 @@ def run_plot(source, output, *options, check=True):
   result = subprocess.run(args, capture_output=True, text=True, timeout=20)
   if check:
     assert result.returncode == 0, f"{args!r}\n{result.stderr}"
-    return json.loads(output.read_text())
+    return json.loads(output.read_text(encoding="utf8"))
   return result
 
 
@@ -468,7 +468,7 @@ def test_enum_categories_merge_by_label_across_files(tmp_path, second_mapping,
           "-device=json", f"-output={output}"]
   result = subprocess.run(args, capture_output=True, text=True, timeout=20)
   assert result.returncode == 0, result.stderr
-  doc = json.loads(output.read_text())
+  doc = json.loads(output.read_text(encoding="utf8"))
   first, second = traces(doc)
   assert first["x"] == [0, 1, 0]
   assert second["x"] == expected
@@ -712,7 +712,7 @@ def test_unit_conversion_allows_heterogeneous_inputs(tmp_path, second_column):
                            f"-column=x,{second_column}", str(second)],
                           capture_output=True, text=True, timeout=30)
   assert result.returncode == 0, result.stderr
-  assert [trace["y"] for trace in traces(json.loads(output.read_text()))] == [[200, 300], [2, 3]]
+  assert [trace["y"] for trace in traces(json.loads(output.read_text(encoding="utf8")))] == [[200, 300], [2, 3]]
 
 
 @requires_enum_plot
@@ -1044,7 +1044,7 @@ def test_malformed_label_edit_warns_and_keeps_legacy_result(tmp_path, target, va
   result = run_plot(source, output, *label_options(target, edit), check=False)
   assert result.returncode == 0, result.stdout + result.stderr
   assert "warning: invalid label edit command" in result.stderr
-  doc = json.loads(output.read_text())
+  doc = json.loads(output.read_text(encoding="utf8"))
   layout = doc["plots"][0]["layout"]
   if target in ("title", "topline"):
     assert layout[target] == expected
@@ -1070,4 +1070,4 @@ def test_filename_label_edit_succeeds(tmp_path):
   source = label_input(tmp_path / "source.sdds", "enum", "aa")
   doc = run_plot(source, tmp_path / "filename.json", "-column=x,y",
                  "-filenamesOnTopline=editCommand=ei/_suffix/")
-  assert str(source) + "_suffix" in doc["plots"][0]["layout"]["topline"]
+  assert source.as_posix() + "_suffix" in doc["plots"][0]["layout"]["topline"].replace(chr(92), "/")

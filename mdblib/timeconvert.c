@@ -239,7 +239,7 @@ short TimeBreakdownToEpoch(short year, short jDay, short month, short day, doubl
 #if defined(SUNOS4)
   *epochTime = timelocal(&timeBreakdown) + fsec;
 #else
-  *epochTime = mktime(&timeBreakdown) + fsec;
+  *epochTime = mdb_mktime(&timeBreakdown) + fsec;
 #endif
   return 1;
 }

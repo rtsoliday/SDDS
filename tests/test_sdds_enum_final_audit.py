@@ -152,7 +152,7 @@ def test_sampledist_worker_errors_override_other_input_eof(tmp_path, encoding, k
                f"-columns=independentVariable=x,cdf=y,output=bad,datafile={bad}",
                f"-threads={threads}", check=False)
   assert_enum_failure(result)
-  assert str(bad) in result.stderr
+  assert bad.as_posix() in result.stderr.replace(chr(92), "/")
   assert page_count(output) <= prefix
 
 

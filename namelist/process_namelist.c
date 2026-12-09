@@ -167,7 +167,9 @@ long process_entity(
   if (!(ptr_char = get_address(item[i_item].root, item[i_item].n_subscripts,
                                nl_t->subscript[i_entity], item[i_item].dimensions, 1)))
     return NAMELIST_ERROR;
-  remaining = capacity - (ptr_char - item[i_item].root);
+  /* get_address validated the element offset against dimensions whose product
+     above is bounded by LONG_MAX, so the narrowing is safe on LLP64 hosts. */
+  remaining = capacity - (long)(ptr_char - item[i_item].root);
   for (value = 0; value < nl_t->n_values[i_entity]; value++) {
     long repeat = nl_t->repeat[i_entity][value];
     if (repeat < 0 || repeat > remaining) {

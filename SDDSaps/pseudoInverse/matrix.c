@@ -8,6 +8,7 @@
 #include "matrixop.h"
 #if !defined(LAPACK) && !defined(CLAPACK) && !defined(MKL)
 #  include "matlib.h"
+#  include "matrix2.h"
 #endif
 #if !defined(HUGE)
 #  define HUGE DBL_MAX
@@ -342,6 +343,114 @@ MAT *matrix_mult(MAT *mat1, MAT *mat2) {
 #endif
   return new_mat;
 }
+
+#if !defined(LAPACK) && !defined(CLAPACK) && !defined(MKL)
+/** @brief Convert a column-major matrix through the bundled row-major SVD. */
+void matrix_svd(MAT *A, MAT **U, MAT **Vt, VEC *singularValues) {
+  MAT *work, *left, *right;
+  VEC *values;
+  unsigned int i, j;
+  if (!A || !A->m || !A->n)
+    SDDS_Bomb("Invalid matrix provided for SVD");
+  /* matlib.h also defines m_get/m_free macros for its distinct MATRIX type. */
+  work = (m_get)(A->m, A->n);
+  left = (m_get)(A->m, A->m);
+  right = (m_get)(A->n, A->n);
+  values = v_get(MIN(A->m, A->n));
+  for (i = 0; i < A->m; i++)
+    for (j = 0; j < A->n; j++)
+      work->me[i][j] = A->me[j][i];
+  svd(work, left, right, values);
+  *U = matrix_get(A->m, A->m);
+  *Vt = matrix_get(A->n, A->n);
+  for (i = 0; i < A->m; i++)
+    for (j = 0; j < A->m; j++)
+      (*U)->me[j][i] = left->me[j][i];
+  for (i = 0; i < A->n; i++) {
+    singularValues->ve[i] = i < values->dim ? values->ve[i] : 0;
+    for (j = 0; j < A->n; j++)
+      (*Vt)->me[j][i] = right->me[i][j];
+  }
+  (m_free)(work);
+  (m_free)(left);
+  (m_free)(right);
+  v_free(values);
+}
+
+static MAT *matrix_invert_fallback(MAT *A, double *weight, int32_t largest, int32_t smallest, double ratio,
+                                  int32_t deletes, int32_t *deleted, char **deletedText,
+                                  VEC **valuesOut, int32_t *valueCount, VEC **usedOut, int32_t *usedCount,
+                                  MAT **leftOut, MAT **rightOut, double *condition) {
+  MAT *source = matrix_copy(A), *left = NULL, *right = NULL, *inverse;
+  VEC *values, *used;
+  unsigned int i, j, k;
+  int32_t count = 0, length = 0;
+  double maximum = 0, minimum = DBL_MAX;
+  char *text = tmalloc((size_t)(deletes + 1) * 24);
+  if (!source || !source->m || !source->n)
+    SDDS_Bomb("Invalid matrix provided for invert");
+  if (weight)
+    for (i = 0; i < source->m; i++)
+      for (j = 0; j < source->n; j++)
+        source->me[j][i] *= weight[i];
+  values = vec_get(source->n);
+  used = vec_get(source->n);
+  matrix_svd(source, &left, &right, values);
+  matrix_free(source);
+  text[0] = 0;
+  for (i = 0; i < (unsigned int)deletes; i++)
+    if (deleted[i] >= 0 && deleted[i] < (int32_t)A->n)
+      length += sprintf(text + length, "%s%d", length ? " " : "", deleted[i]);
+  if (deletedText)
+    SDDS_CopyString(deletedText, text);
+  free(text);
+  for (k = 0; k < values->dim; k++) {
+    int keep = values->ve[k] > 0 && values->ve[k] >= ratio * values->ve[0] &&
+               (!largest || k < (unsigned int)largest) &&
+               (!smallest || k < A->n - smallest);
+    for (i = 0; i < (unsigned int)deletes; i++)
+      if (deleted[i] == (int32_t)k)
+        keep = 0;
+    if (keep) {
+      used->ve[k] = values->ve[k];
+      maximum = MAX(maximum, values->ve[k]);
+      minimum = MIN(minimum, values->ve[k]);
+      count++;
+    }
+  }
+  inverse = matrix_get(A->n, A->m);
+  for (i = 0; i < inverse->m; i++)
+    for (j = 0; j < inverse->n; j++)
+      for (k = 0; k < MIN(A->m, A->n); k++)
+        if (used->ve[k])
+          inverse->me[j][i] += right->me[i][k] * left->me[k][j] / used->ve[k] * (weight ? weight[j] : 1);
+  if (condition)
+    *condition = count ? maximum / minimum : HUGE_VAL;
+  if (valuesOut) {
+    vec_free(*valuesOut);
+    *valuesOut = values;
+    *valueCount = values->dim;
+  } else
+    vec_free(values);
+  if (usedOut) {
+    vec_free(*usedOut);
+    *usedOut = used;
+    *usedCount = count;
+  } else
+    vec_free(used);
+  if (leftOut) {
+    matrix_free(*leftOut);
+    *leftOut = left;
+  } else
+    matrix_free(left);
+  if (rightOut) {
+    matrix_free(*rightOut);
+    *rightOut = right;
+  } else
+    matrix_free(right);
+  return inverse;
+}
+#endif
 
 MAT *matrix_invert(MAT *A, int32_t largestSValue, int32_t smallestSValue, double minRatio,
                    int32_t deleteVectors, int32_t *deleteVector, char **deletedVector,
@@ -680,7 +789,9 @@ MAT *matrix_invert(MAT *A, int32_t largestSValue, int32_t smallestSValue, double
   Inv = matrix_transpose(Invt);
   matrix_free(Invt);
 #else
-  SDDS_Bomb("Matrix inversion is unable for non LAPACK/CLAPACK/MKL library.");
+  Inv = matrix_invert_fallback(A, NULL, largestSValue, smallestSValue, minRatio,
+                              deleteVectors, deleteVector, deletedVector, S_Vec, sValues,
+                              S_Vec_used, usedSValues, U_matrix, Vt_matrix, conditionNum);
 #endif
   return Inv;
 }
@@ -1163,7 +1274,9 @@ MAT *matrix_invert_weight(MAT *A, double *weight, int32_t largestSValue, int32_t
         Mij(Inv, j, i) *= weight[i];
   }
 #else
-  SDDS_Bomb("Matrix inversion is unable for non LAPACK/CLAPACK/MKL library.");
+  Inv = matrix_invert_fallback(A, weight, largestSValue, smallestSValue, minRatio,
+                              deleteVectors, deleteVector, deletedVector, S_Vec, sValues,
+                              S_Vec_used, usedSValues, U_matrix, Vt_matrix, conditionNum);
 #endif
   return Inv;
 }

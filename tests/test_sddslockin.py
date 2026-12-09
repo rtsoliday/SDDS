@@ -28,7 +28,9 @@ def lockin(*args, check=True, stdin=None):
 
 def column(path, name, page=None):
   extra = [f"-page={page}"] if page else []
-  return [float(value) for value in run("sdds2stream", path, f"-columns={name}", *extra).stdout.split()]
+  # MSVC also prints NaNs as nan(ind), which Python's float() does not accept.
+  return [math.nan if value.lower() in (b"nan(ind)", b"-nan(ind)") else float(value)
+          for value in run("sdds2stream", path, f"-columns={name}", *extra).stdout.split()]
 
 
 def parameter(path, name):

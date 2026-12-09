@@ -93,7 +93,7 @@ def test_unreadable_first_page_warns_and_plots_other_files(tmp_path):
   write_xy(good, pages=1)
   doc, result = plot_json([broken, good], tmp_path / "files.json", "-column=x,y")
   assert [len(trace["x"]) for trace in traces(doc)] == [5]
-  assert f"problem reading data from file {broken}" in result.stderr
+  assert f"problem reading data from file {broken.as_posix()}" in result.stderr.replace(chr(92), "/")
   assert "SDDS_ReadBinaryParameters" in result.stderr
 
 

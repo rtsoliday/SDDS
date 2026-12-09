@@ -241,9 +241,7 @@ long SDDS_FreeDataPage(SDDS_DATASET *SDDS_dataset);
 int m_freePointers(MAT *mat);
 int t_free(MAT *mat);
 
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
 void *SDDS_GetCastMatrixOfRows_SunPerf(SDDS_DATASET *SDDS_dataset, int64_t *n_rows, long sddsType);
-#endif
 
 int32_t InitializeInputAndGetColumnNames(SDDS_DATASET *SDDS_dataset, char *filename,
                                          char ***numericalColumnName, int32_t *numericalColumns,
@@ -271,10 +269,10 @@ int main(int argc, char **argv) {
   char *outputDescription = NULL;
   long i_arg;
   register long i, j;
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
   int64_t multiplyRows = 0;
   MAT *Multi = NULL;
   long mpage = 0, lastMultiplyPage = 0;
+#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
   short lapackMethod = 1;
 #else
   int k;
@@ -523,8 +521,8 @@ int main(int argc, char **argv) {
           bomb("No oldColumnNames string given", USAGE);
         break;
       case CLO_MULTIPLY_MATRIX:
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
-        if (!(multiplyFile = s_arg[i_arg].list[1]))
+        if (s_arg[i_arg].n_items < 2 || s_arg[i_arg].n_items > 3 ||
+            !(multiplyFile = s_arg[i_arg].list[1]))
           bomb("No multiply matrix string given", USAGE);
         if (s_arg[i_arg].n_items > 2) {
           if (strncmp_case_insensitive(s_arg[i_arg].list[2], "invert", min(5, strlen(s_arg[i_arg].list[2]))) == 0)
@@ -532,10 +530,6 @@ int main(int argc, char **argv) {
           else
             SDDS_Bomb("Invalid -multiplyMatrix syntax provided.");
         }
-#else
-        if (verbose)
-          fprintf(stdout, "Warning: the multiplyMatrix is not implemented for Numerical receipe or meschach\n");
-#endif
         break;
       case CLO_NEWCOLUMNNAMES:
         if (s_arg[i_arg].n_items != 2 ||
@@ -661,7 +655,6 @@ int main(int argc, char **argv) {
     }
     /* ***** read multiply matrix file */
     if (multiplyFile) {
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
       mpage = SDDS_ReadPage(&multiplyPage);
       if (mpage == 0 || SDDS_NumberOfErrors()) {
         /* Still fail, but keep the pages already written readable. */
@@ -774,7 +767,6 @@ int main(int argc, char **argv) {
         /* free data page memory as soon as possible */
         SDDS_FreeDataPage(&multiplyPage);
       }
-#endif
     }
 
     /* ***************
@@ -1624,7 +1616,7 @@ int main(int argc, char **argv) {
 #endif
 #      endif
 #    endif
-      /* Multi is kept so a multiply file with fewer pages reuses its last page. */
+      /* Keep a single multiply page available for reuse. */
       m_free(RInvt);
       RInvt = (MAT *)NULL;
     }
@@ -1648,6 +1640,45 @@ int main(int argc, char **argv) {
         }
       }
 #  endif
+
+    /* Meschach stores the transpose of the inverse by rows. Multi and Product
+       use column-major storage, matching the BLAS path and output writer. */
+#if !defined(CLAPACK) && !defined(LAPACK) && !defined(MKL)
+    if (multiplyFile) {
+      if ((!invertMultiply && RInvt->m != Multi->m) ||
+          (invertMultiply && Multi->n != RInvt->n))
+        SDDS_Bomb("Unable to multiply inverse by multiply matrix, their column and row number do not match.");
+      if (includeWeights)
+        for (i = 0; i < RInvt->m; i++)
+          for (j = 0; j < RInvt->n; j++)
+            RInvt->me[i][j] *= w->ve[i];
+      if (includeCorrWeights)
+        for (i = 0; i < RInvt->m; i++)
+          for (j = 0; j < RInvt->n; j++)
+            RInvt->me[i][j] *= corrW->ve[j];
+      Product = NEW(MAT);
+      Product->m = Product->max_m = invertMultiply ? Multi->m : RInvt->n;
+      Product->n = Product->max_n = invertMultiply ? RInvt->m : Multi->n;
+      Product->base = tmalloc(sizeof(*Product->base) * Product->m * Product->n);
+      Product->me = tmalloc(sizeof(*Product->me) * Product->n);
+      for (i = 0; i < Product->n; i++) {
+        Product->me[i] = Product->base + i * Product->m;
+        for (j = 0; j < Product->m; j++) {
+          double sum = 0;
+          if (invertMultiply) {
+            for (k = 0; k < Multi->n; k++)
+              sum += Multi->me[k][j] * RInvt->me[i][k];
+          } else {
+            for (k = 0; k < Multi->m; k++)
+              sum += RInvt->me[k][j] * Multi->me[i][k];
+          }
+          Product->me[i][j] = sum;
+        }
+      }
+      m_free(RInvt);
+      RInvt = NULL;
+    }
+#endif
 
     /*here RInvt->n is the number of correctors, and RInvt->m is number of bpms because RInvt was transposed now. */
     if (includeWeights && !multiplyFile)
@@ -2227,10 +2258,8 @@ int main(int argc, char **argv) {
     SDDS_FreeStringArray(multiplyColumnName, multiplyColumns);
     free(multiplyColumnName);
   }
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
   if (Multi)
     t_free(Multi);
-#endif
   if (multiStringCol)
     free(multiStringCol);
   if (inputDescription)
@@ -2398,7 +2427,6 @@ int m_freePointers(mat)
   return (0);
 }
 
-#if defined(CLAPACK) || defined(LAPACK) || defined(MKL)
 void *SDDS_GetCastMatrixOfRows_SunPerf(SDDS_DATASET *SDDS_dataset, int64_t *n_rows, long sddsType) {
   void *data;
   long i, j, k, size;
@@ -2441,7 +2469,6 @@ void *SDDS_GetCastMatrixOfRows_SunPerf(SDDS_DATASET *SDDS_dataset, int64_t *n_ro
   }
   return (data);
 }
-#endif
 
 /** @brief Allocate legacy root%0<digits>ld index names, sizing each buffer from its formatted length. */
 static char **makeIndexNames(const char *root, int64_t count, long digits) {

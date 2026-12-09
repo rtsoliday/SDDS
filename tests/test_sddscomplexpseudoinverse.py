@@ -166,7 +166,7 @@ def test_missing_names_keep_unit_weight_and_warning_behavior(weight_driver, tmp_
   else:
     assert f"Name {TARGETS[kind][0]} doesn't exist" in result.stderr
     assert f"Name {TARGETS[kind][2]} doesn't exist" in result.stderr
-    assert str(source) in result.stderr
+    assert source.as_posix() in result.stderr.replace(chr(92), "/")
 
 
 @pytest.mark.parametrize("kind", TARGETS)
