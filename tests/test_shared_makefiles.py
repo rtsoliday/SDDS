@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -74,7 +75,7 @@ def build_tree():
 
 
 def run_make(tree, *arguments, expect_success=True, use_output_defaults=False):
-    # macOS ships Make 3.81; these checks use newer GNU Make features.
+    # Prefer gmake where installed; these checks also run with macOS's Make 3.81.
     command = [*shlex.split(os.environ.get("MAKE", shutil.which("gmake") or "make")), "-j4"]
     if not use_output_defaults:
         command += [
@@ -92,6 +93,18 @@ def run_make(tree, *arguments, expect_success=True, use_output_defaults=False):
     if expect_success:
         assert result.returncode == 0, result.stdout + result.stderr
     return result
+
+
+def wait_for_later_second(tree):
+    """Wait until files written next get a later whole second than any file in tree.
+
+    Make 3.81 on macOS compares modification times in whole seconds, so a
+    file changed in the same second as an output (an object, archive or
+    program) looks up to date.
+    """
+    newest = max(int(path.stat().st_mtime) for path in tree.rglob("*") if path.is_file())
+    while time.time() < newest + 1:
+        time.sleep(newest + 1.01 - time.time())
 
 
 def query_make_variables(tree, variables, *arguments):
@@ -185,6 +198,7 @@ def test_mixed_library_sources_and_header_rebuild(build_tree):
     times = [path.stat().st_mtime_ns for path in objects]
     run_make(tree)
     assert [path.stat().st_mtime_ns for path in objects] == times
+    wait_for_later_second(tree)
     header.write_text("#define HEADER_OFFSET 1\n")
     run_make(tree)
     assert objects[0].stat().st_mtime_ns > times[0]
@@ -283,6 +297,7 @@ def test_configuration_changes_and_noop_build(build_tree):
     times = [path.stat().st_mtime_ns for path in outputs]
     run_make(tree)
     assert [path.stat().st_mtime_ns for path in outputs] == times
+    wait_for_later_second(tree)
     run_make(tree, "VALUE=43")
     assert all(path.stat().st_mtime_ns > before for path, before in zip(outputs, times))
     subprocess.run([str(tree / "bin" / "sample")], check=True)
@@ -621,6 +636,7 @@ def test_makefile_changes_rebuild_custom_outputs(build_tree, repository, track_m
     assert [path.stat().st_mtime_ns for path in outputs] == times
 
     # Both edits change recipes only; the recorded configuration stays equal.
+    wait_for_later_second(tree)
     makefile.write_text(
         makefile.read_text().replace("RECIPE_BONUS=7", "RECIPE_BONUS=8")
         .replace("EXPECTED_BONUS 7", "EXPECTED_BONUS 8")
@@ -636,6 +652,7 @@ def test_makefile_changes_rebuild_custom_outputs(build_tree, repository, track_m
     subprocess.run([str(program)], check=True)
 
     # Configuration changes must still rebuild everything when tracking is off.
+    wait_for_later_second(tree)
     run_make(tree, *arguments, "VALUE=43")
     assert all(path.stat().st_mtime_ns > before for path, before in zip(outputs, updated))
     subprocess.run([str(program)], check=True)
@@ -883,9 +900,12 @@ def test_shared_rules_do_not_require_epics(build_tree, repository, scenario):
         (base / "include").mkdir(parents=True)
         (base / "include" / "cadef.h").touch()
     goal = "clean" if scenario == "clean" else "all"
+    # A caller's makefile defines the goal and includes the shared rules
+    # (Make 3.81 has no --eval).
+    caller = build_tree / "caller.mk"
+    caller.write_text(f"{goal}: ; @:\ninclude {source}/Makefile.rules\n")
     result = run_make(
-        build_tree, "-f", str(source / "Makefile.rules"),
-        f"--eval={goal}: ; @:", goal,
+        build_tree, "-f", str(caller), goal,
         f"EPICS_BASE={base}", "EPICS_HOST_ARCH=shared-test",
     )
     assert result.returncode == 0
