@@ -311,7 +311,13 @@ def test_sort_missing_column_error_names_the_column(tmp_path, columns):
     ("$x\\alpha~y&z_1$ 100%", r"$x\alpha~y\&z_1$ 100\%"),
     ("x_1 #2 {3}", r"x\_1 \#2 \{3\}"),
     ("<<<", "$<$$<$$<$"),
-    ("<" * 30 + "\\" * 30 + "&" * 30, "$<$" * 30 + r"\textbackslash{}" * 30 + r"\&" * 30),
+    ("<" * 30 + "\\" * 30 + "a" + "&" * 30, "$<$" * 30 + r"\textbackslash{}" * 30 + "a" + r"\&" * 30),
+    # Text already escaped for TeX is copied unchanged, and an escaped \$ does not start or end math (F-045).
+    ("price \\$5", r"price \$5"),
+    ("\\$x_1", r"\$x\_1"),
+    ("$a\\$b$ c_d", r"$a\$b$ c\_d"),
+    ("50\\% \\& \\#1 \\_ \\{\\}", r"50\% \& \#1 \_ \{\}"),
+    ("x\\", r"x\textbackslash{}"),
     # Wrote 1 byte past the old buffer (seen with AddressSanitizer).
     ("<" * 99, "$<$" * 99),
 ])

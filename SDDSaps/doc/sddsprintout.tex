@@ -50,7 +50,9 @@ sddsprintout [<SDDSinput>] [<outputfile>]
         LaTeX such as \verb|\texttt{frequency\_Kd}$=5$|.  Without it, characters special to TeX are escaped outside
         \verb|$...$|: \verb|_ { } % #| are preceded by a backslash, \verb|^ ~ \| are written as
         \verb|\textasciicircum{}|, \verb|\textasciitilde{}|, and \verb|\textbackslash{}|, and \verb+< > |+ are set in
-        math mode; \verb|&| is written as \verb|\&| everywhere, including inside \verb|$...$|.  Floating-point values are
+        math mode; \verb|&| is written as \verb|\&| everywhere, including inside \verb|$...$|.  Text that is already
+        escaped, a backslash followed by one of \verb|$ % & # _ { }|, is copied unchanged, so \verb|\$5| prints as a
+        dollar sign and does not start math mode.  Floating-point values are
         written with \verb|$\times 10^{n}$|.  The \verb|headerGroup|
         qualifier, also for \verb|-latexFormat| output, adds a row of spanning headings above the column names:
         consecutive columns with the same \verb|headerGroup| share one \verb|\multicolumn| heading, printed verbatim

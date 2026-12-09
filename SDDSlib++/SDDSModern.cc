@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iomanip>
 #include <limits>
 #include <climits>
@@ -1367,41 +1368,33 @@ class BufferedStream {
 using Tags = std::vector<std::pair<std::string, std::string>>;
 
 /**
- * @brief Decides whether an SDDS1-5 quote after an escaped backslash ends a quoted value.
+ * @brief Lists the namelist tags the C library accepts for a header command.
  *
- * @details The C library ends a quoted SDDS1-5 namelist value only at a quote that
- * no backslash precedes, and keeps the value text verbatim. A C copy of a value
- * holding \" therefore writes it back as \\" inside the value. The C++ writer
- * escapes backslashes, so its value that ends in a backslash also ends in \\".
- * Such a quote ends the value only when what follows it is what may follow a
- * value: separators, then the end of the command, "&end", or the next tag's "=".
- * This keeps every header the C++ reader already accepted parsing the same way.
- *
- * @param text Namelist command text.
- * @param quote Index of a quote preceded by an even, nonzero number of backslashes.
- * @return True when the quote ends the value; false when it is part of the value.
+ * @param command Lower-case command name.
+ * @return Tag names separated and surrounded by spaces, or nullptr for an unknown command.
  */
-bool legacyQuoteEndsValue(std::string_view text, std::size_t quote) {
-  auto space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
-  std::size_t position = quote + 1;
-  while (position < text.size() && (space(text[position]) || text[position] == ','))
-    ++position;
-  if (position >= text.size())
-    return true;
-  if (text.size() - position >= 4 && lower(std::string(text.substr(position, 4))) == "&end")
-    return true;
-  const std::size_t keyStart = position;
-  while (position < text.size() && text[position] != '=' && text[position] != ',' &&
-         !space(text[position]))
-    ++position;
-  if (position == keyStart)
-    return false;
-  while (position < text.size() && space(text[position]))
-    ++position;
-  return position < text.size() && text[position] == '=';
+const char *namelistTagList(std::string_view command) {
+  if (command == "column") return " name symbol units description format_string type field_length enum_values ";
+  if (command == "parameter") return " name symbol units description format_string type fixed_value enum_values ";
+  if (command == "array") return " name symbol units description format_string type field_length dimensions group_name enum_values ";
+  if (command == "description") return " text contents ";
+  if (command == "data") return " mode lines_per_row no_row_counts fixed_row_count additional_header_lines endian column_major_order ";
+  if (command == "associate") return " name filename path description contents sdds ";
+  if (command == "include") return " filename ";
+  return nullptr;
 }
 
-Tags parseTags(std::string_view text, bool strict) {
+/**
+ * @brief Parses namelist tags.
+ *
+ * @param text Command text after the command name, without "&end".
+ * @param strict True for SDDS6 rules.
+ * @param cQuotes For SDDS1-5: true to end a quoted value only at a quote that no
+ * backslash precedes, as the C library does; false to skip each backslash and the
+ * character after it.
+ * @return Tags in file order.
+ */
+Tags parseTags(std::string_view text, bool strict, bool cQuotes = false) {
   Tags tags;
   std::size_t position = 0;
   while (position < text.size()) {
@@ -1426,18 +1419,21 @@ Tags parseTags(std::string_view text, bool strict) {
     if (position < text.size() && text[position] == '"') {
       ++position;
       bool escaped = false;
+      bool closed = false;
       while (position < text.size()) {
         const char c = text[position++];
-        if (c == '"' && !escaped &&
-            (strict || value.empty() || value.back() != '\\' ||
-             legacyQuoteEndsValue(text, position - 1)))
+        if (c == '"' && (cQuotes ? text[position - 2] != '\\' : !escaped)) {
+          closed = true;
           break;
+        }
         value.push_back(c);
         if (c == '\\' && !escaped)
           escaped = true;
         else
           escaped = false;
       }
+      if (cQuotes && !closed)
+        throwFormat("unterminated quoted value for namelist tag " + key);
       value = unescape(value, strict);
     } else {
       const std::size_t valueStart = position;
@@ -1534,6 +1530,63 @@ std::optional<Namelist> readNamelist6(BufferedStream &stream, const ReaderOption
   return std::nullopt;
 }
 
+/**
+ * @brief Finds the first unquoted "&end" in an SDDS1-5 namelist command.
+ *
+ * @param command Command text starting at its '&'.
+ * @param cQuotes True to treat a quote as a delimiter only when no backslash precedes
+ * it, as the C library does; false to skip each backslash and the character after it.
+ * @return Index of "&end", or std::string::npos.
+ */
+std::size_t legacyCommandEnd(const std::string &command, bool cQuotes) {
+  bool quoted = false;
+  bool escaped = false;
+  for (std::size_t i = 0; i + 3 < command.size(); ++i) {
+    const char c = command[i];
+    if (c == '"' && (cQuotes ? i == 0 || command[i - 1] != '\\' : !escaped))
+      quoted = !quoted;
+    if (!quoted && c == '&' && lower(command.substr(i, 4)) == "&end")
+      return i;
+    escaped = c == '\\' && !escaped;
+  }
+  return std::string::npos;
+}
+
+/**
+ * @brief Parses an SDDS1-5 namelist command up to its "&end".
+ *
+ * @param command Command text starting at its '&'.
+ * @param end Index of "&end".
+ * @param cQuotes Quote rule, as for parseTags.
+ * @return Command name and tags.
+ */
+Namelist legacyNamelist(const std::string &command, std::size_t end, bool cQuotes) {
+  const std::string body = command.substr(1, end - 1);
+  const std::size_t separator = body.find_first_of(" \t\r\n");
+  Namelist result;
+  result.name = lower(separator == std::string::npos ? body : body.substr(0, separator));
+  result.tags = parseTags(separator == std::string::npos ? std::string_view{} :
+                          std::string_view(body).substr(separator + 1), false, cQuotes);
+  return result;
+}
+
+/**
+ * @brief Checks that a known SDDS1-5 command holds only tags the C library accepts.
+ *
+ * @param namelist Parsed command.
+ * @return False when a known command has an unknown tag; true otherwise.
+ */
+bool knownLegacyTags(const Namelist &namelist) {
+  const char *allowed = namelistTagList(namelist.name);
+  if (!allowed)
+    return true;
+  const std::string list(allowed);
+  for (const auto &entry : namelist.tags)
+    if (list.find(" " + entry.first + " ") == std::string::npos)
+      return false;
+  return true;
+}
+
 std::optional<Namelist> readNamelist(BufferedStream &stream, const ReaderOptions &options,
                                      const std::filesystem::path &path,
                                      std::optional<ByteOrder> &commentOrder,
@@ -1569,27 +1622,40 @@ std::optional<Namelist> readNamelist(BufferedStream &stream, const ReaderOptions
     command.append(line->substr(start));
     if (command.size() > options.limits.maxLayoutCommandBytes)
       throwLimit("layout command exceeds configured limit", path);
-    bool quoted = false;
-    bool escaped = false;
-    for (std::size_t i = 0; i + 3 < command.size(); ++i) {
-      const char c = command[i];
-      if (c == '"' && !escaped &&
-          (!quoted || command[i - 1] != '\\' || legacyQuoteEndsValue(command, i)))
-        quoted = !quoted;
-      if (!quoted && c == '&' && lower(command.substr(i, 4)) == "&end") {
-        const std::string body = command.substr(1, i - 1);
-        const std::size_t separator = body.find_first_of(" \t\r\n");
-        Namelist result;
-        result.name = lower(separator == std::string::npos ? body : body.substr(0, separator));
-        result.tags = parseTags(separator == std::string::npos ? std::string_view{} :
-                               std::string_view(body).substr(separator + 1), false);
-        return result;
+    // The C library ends a quoted SDDS1-5 value only at a quote that no backslash
+    // precedes, so a value may hold \\", as C copies of quoted metadata wrote it.
+    // Read each command that way first, so C and C++ read the same values. The C++
+    // writer escapes backslashes, so its value that ends in a backslash ends in \\",
+    // which only escape-aware quoting closes. C cannot read such a command, and C++
+    // falls back to escape-aware quoting for it.
+    const std::size_t cEnd = legacyCommandEnd(command, true);
+    const std::size_t escapedEnd = legacyCommandEnd(command, false);
+    if (cEnd == std::string::npos && escapedEnd == std::string::npos)
+      continue;
+    std::optional<Namelist> cResult;
+    std::exception_ptr cFailure;
+    if (cEnd != std::string::npos) {
+      try {
+        cResult = legacyNamelist(command, cEnd, true);
+      } catch (const FormatError &) {
+        cFailure = std::current_exception();
       }
-      if (c == '\\' && !escaped)
-        escaped = true;
-      else
-        escaped = false;
+      if (cResult && knownLegacyTags(*cResult))
+        return cResult;
     }
+    if (escapedEnd != std::string::npos) {
+      try {
+        Namelist escapedResult = legacyNamelist(command, escapedEnd, false);
+        if (!cResult || knownLegacyTags(escapedResult))
+          return escapedResult;
+      } catch (const FormatError &) {
+        if (cEnd == std::string::npos)
+          throw;
+      }
+    }
+    if (cResult)
+      return cResult;
+    std::rethrow_exception(cFailure);
   }
 }
 
@@ -1690,14 +1756,8 @@ void parseLayoutStream(BufferedStream &stream, Layout &layout, const ReaderOptio
     };
     if (layout.version == 6) {
       std::unordered_set<std::string> seen;
-      std::string allowed;
-      if (command->name == "column") allowed = " name symbol units description format_string type field_length enum_values ";
-      else if (command->name == "parameter") allowed = " name symbol units description format_string type fixed_value enum_values ";
-      else if (command->name == "array") allowed = " name symbol units description format_string type field_length dimensions group_name enum_values ";
-      else if (command->name == "description") allowed = " text contents ";
-      else if (command->name == "data") allowed = " mode lines_per_row no_row_counts fixed_row_count additional_header_lines endian column_major_order ";
-      else if (command->name == "associate") allowed = " name filename path description contents sdds ";
-      else if (command->name == "include") allowed = " filename ";
+      const char *tagList = namelistTagList(command->name);
+      const std::string allowed = tagList ? tagList : "";
       for (const auto &entry : command->tags)
         if (!seen.insert(entry.first).second || allowed.find(" " + entry.first + " ") == std::string::npos)
           throwFormat("duplicate or unknown SDDS6 namelist attribute: " + entry.first, path);

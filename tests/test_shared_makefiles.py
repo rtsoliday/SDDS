@@ -756,6 +756,44 @@ def test_motif_extension_first_lookup(build_tree, repository):
 
 
 @pytest.mark.parametrize("repository", REPOSITORIES)
+def test_general_libraries_directory_first_lookup(build_tree, repository):
+    """Other libraries come from the first directory that has one, static or shared.
+
+    So a MacPorts liblzma.a in /opt/local/lib wins over a Homebrew liblzma.dylib in
+    /opt/homebrew/lib, which LIB_DIRS lists later.
+    """
+    source = shared_source(repository)
+    if not (source / "Makefile.rules").is_file():
+        pytest.skip(f"Sibling repository {repository} is not available")
+    tree = build_tree
+    first, second = tree / "first", tree / "second"
+    first.mkdir()
+    second.mkdir()
+    extension = "dylib" if platform.system() == "Darwin" else "so"
+    archives = [first / "liblzma.a", first / "libzstd.a"]
+    shared = [second / f"liblzma.{extension}", second / f"libzstd.{extension}"]
+    for path in archives + shared:
+        path.touch()
+    (tree / "query.mk").write_text(
+        f"include {source}/Makefile.rules\n"
+        "$(info lzma=$(LZMA_LIB))\n"
+        "$(info zstd=$(ZSTD_LIB))\n"
+        "$(info includes=$(EXTRA_INC_DIRS))\n"
+        "query:\n\t@:\n"
+    )
+    arguments = ("-f", "query.mk", "query", "EPICS_REQUIRED_LIBS=", f"LIB_DIRS={first} {second}")
+    result = run_make(tree, *arguments)
+    assert f"lzma={archives[0]}" in result.stdout
+    assert f"zstd={archives[1]}" in result.stdout
+    assert str(second) not in result.stdout.split("includes=")[1].splitlines()[0]
+    for path in archives:
+        path.unlink()
+    result = run_make(tree, *arguments)
+    assert f"lzma={shared[0]}" in result.stdout
+    assert f"zstd={shared[1]}" in result.stdout
+
+
+@pytest.mark.parametrize("repository", REPOSITORIES)
 @pytest.mark.parametrize("redirect_install", (False, True), ids=("default", "site-override"))
 def test_configured_extensions_install(build_tree, repository, redirect_install):
     """Every repository installs native outputs using the extensions configuration."""

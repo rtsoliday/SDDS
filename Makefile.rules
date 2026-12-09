@@ -232,9 +232,16 @@ LIB_DIRS ?= $(EPICS_LIB_DIR) \
 # Library lookup preserves the configured directory/extension priority.
 LIB_DIRS := $(LIB_DIRS)
 # $(call find_lib,NAME[,EXTENSIONS[,DIRECTORIES]]) returns the first
-# libNAME.EXT found.  Each extension (default: dylib so a) is tried in every
-# directory (default: LIB_DIRS) before the next extension.
-find_lib = $(firstword $(wildcard $(foreach ext,$(or $(2),dylib so a),$(addsuffix /lib$(1).$(ext),$(or $(3),$(LIB_DIRS))))))
+# libNAME.EXT found.  The directories (default: LIB_DIRS) are searched in
+# order, and every extension (default: dylib so a) is tried in a directory
+# before the next directory, so an earlier installation wins even when it has
+# only a static library.  For example, a MacPorts liblzma.a in /opt/local/lib
+# is used rather than a Homebrew liblzma.dylib in /opt/homebrew/lib.
+find_lib = $(firstword $(wildcard $(foreach d,$(or $(3),$(LIB_DIRS)),$(addprefix $(d)/lib$(1).,$(or $(2),dylib so a)))))
+# $(call find_lib_extension_first,NAME[,EXTENSIONS[,DIRECTORIES]]) instead
+# tries each extension in every directory before the next extension, so a
+# shared library in any directory wins over a static one.
+find_lib_extension_first = $(firstword $(wildcard $(foreach ext,$(or $(2),dylib so a),$(addsuffix /lib$(1).$(ext),$(or $(3),$(LIB_DIRS))))))
 
 # The SDDS Windows build keeps the MSVC libraries it builds in LIB_DIR.
 FFTW3_LIB = $(call find_lib,fftw3)
@@ -385,18 +392,19 @@ MOTIF_INC ?= $(firstword $(foreach d,$(X_INC_SEARCH),$(if $(wildcard $(d)/Xm/Xm.
 X11_INC ?= $(firstword $(foreach d,$(X_INC_SEARCH),$(if $(wildcard $(d)/X11/Xlib.h),$(d))))
 MOTIF_LIB_DIR ?= $(MOTIF_LIB)
 MOTIF_SEARCH_DIRS = $(MOTIF_LIB_DIR) $(X11_LIB_DIR) $(patsubst %/include,%/lib,$(MOTIF_INC) $(X11_INC)) $(LIB_DIRS)
-# Motif/X11 uses the common extension-first search in every repository.
-XM_LIB = $(call find_lib,Xm,,$(MOTIF_SEARCH_DIRS))
-X11_LIB = $(call find_lib,X11,,$(MOTIF_SEARCH_DIRS))
-XMU_LIB = $(call find_lib,Xmu,,$(MOTIF_SEARCH_DIRS))
-XPM_LIB = $(call find_lib,Xpm,,$(MOTIF_SEARCH_DIRS))
-XT_LIB = $(call find_lib,Xt,,$(MOTIF_SEARCH_DIRS))
-ICE_LIB = $(call find_lib,ICE)
-SM_LIB = $(call find_lib,SM)
-XP_LIB = $(call find_lib,Xp)
-XAU_LIB = $(call find_lib,Xau)
-XFT_LIB = $(call find_lib,Xft)
-XEXT_LIB = $(call find_lib,Xext)
+# Motif/X11 keeps the extension-first search, as in every repository, so a
+# shared Motif or X11 library in any directory wins over a static one.
+XM_LIB = $(call find_lib_extension_first,Xm,,$(MOTIF_SEARCH_DIRS))
+X11_LIB = $(call find_lib_extension_first,X11,,$(MOTIF_SEARCH_DIRS))
+XMU_LIB = $(call find_lib_extension_first,Xmu,,$(MOTIF_SEARCH_DIRS))
+XPM_LIB = $(call find_lib_extension_first,Xpm,,$(MOTIF_SEARCH_DIRS))
+XT_LIB = $(call find_lib_extension_first,Xt,,$(MOTIF_SEARCH_DIRS))
+ICE_LIB = $(call find_lib_extension_first,ICE)
+SM_LIB = $(call find_lib_extension_first,SM)
+XP_LIB = $(call find_lib_extension_first,Xp)
+XAU_LIB = $(call find_lib_extension_first,Xau)
+XFT_LIB = $(call find_lib_extension_first,Xft)
+XEXT_LIB = $(call find_lib_extension_first,Xext)
 # Resolve once before publishing directory outputs, avoiding recursive lookup.
 XM_LIB := $(XM_LIB)
 X11_LIB := $(X11_LIB)
@@ -407,8 +415,8 @@ MOTIF_DEP_LIB_DIRS = $(MOTIF_LIB_DIR) $(LIB_DIRS)
 MOTIF_STATIC_DEP_LIBS =
 MOTIF_STATIC_EXTRA_LIBS =
 ifneq ($(filter %.a,$(XM_LIB)),)
-MOTIF_STATIC_DEP_LIBS := $(foreach lib,Xrandr Xrender Xcursor Xpm Xext Xfixes,$(call find_lib,$(lib),,$(MOTIF_DEP_LIB_DIRS)))
-MOTIF_STATIC_EXTRA_LIBS := $(foreach lib,Xft fontconfig jpeg png iconv z,$(call find_lib,$(lib),,$(MOTIF_DEP_LIB_DIRS)))
+MOTIF_STATIC_DEP_LIBS := $(foreach lib,Xrandr Xrender Xcursor Xpm Xext Xfixes,$(call find_lib_extension_first,$(lib),,$(MOTIF_DEP_LIB_DIRS)))
+MOTIF_STATIC_EXTRA_LIBS := $(foreach lib,Xft fontconfig jpeg png iconv z,$(call find_lib_extension_first,$(lib),,$(MOTIF_DEP_LIB_DIRS)))
 endif
 X_LIBS ?= $(XM_LIB) $(MOTIF_STATIC_DEP_LIBS) $(MOTIF_STATIC_EXTRA_LIBS) $(XMU_LIB) $(XT_LIB) $(X11_LIB)
 endif

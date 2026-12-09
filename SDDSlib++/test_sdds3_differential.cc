@@ -429,6 +429,78 @@ void legacyQuotedMetadata(const std::filesystem::path &directory) {
   reader.close();
 }
 
+/**
+ * @brief Checks that C++ ends quoted SDDS1-5 values where the C library does (F-043).
+ *
+ * C ends a quoted value only at a quote that no backslash precedes, so in the \\"
+ * written by C copies of quoted metadata the quote never ends the value, even when
+ * "word=" text follows it. C++ must read the same value, not stop at the first \\".
+ * A C++-written value ending in a backslash ends in \\", which C cannot read; C++
+ * must still read it back, also when the next value starts with "word=".
+ *
+ * @param directory Artifact directory.
+ */
+void legacyEscapedQuotes(const std::filesystem::path &directory) {
+  struct Case {
+    const char *headerValue;
+    const char *expected;
+  };
+  const Case cases[] = {
+      {R"("x=\\"1\\" y=\\"2\\"")", R"(x=\"1\" y=\"2\")"},
+      {R"("Set \\"mode=fast\\"")", R"(Set \"mode=fast\")"},
+      {R"(in\\")", R"(in\")"},
+  };
+  int index = 0;
+  for (const auto &entry : cases) {
+    const auto path = directory / ("escaped-quote-" + std::to_string(index++) + ".sdds");
+    writeText(path, std::string("SDDS1\n&parameter name=p, type=string, fixed_value=") + entry.headerValue +
+                        ", &end\n&column name=c, description=" + entry.headerValue +
+                        ", type=double, &end\n&data mode=ascii, &end\n1\n1.5\n");
+    SDDS_DATASET input{};
+    auto name = mutablePath(path);
+    assert(SDDS_InitializeInput(&input, name.data()));
+    assert(SDDS_ReadPage(&input) == 1);
+    char *cValue = nullptr;
+    assert(SDDS_GetParameter(&input, const_cast<char *>("p"), &cValue));
+    assert(std::string(cValue) == entry.expected);
+    free(cValue);
+    assert(SDDS_Terminate(&input));
+
+    auto reader = sdds::Reader::open(path);
+    const auto &layout = reader.layout();
+    assert(layout.parameters.at(0).fixedValue == std::optional<std::string>(entry.expected));
+    assert(layout.columns.at(0).description == std::optional<std::string>(entry.expected));
+    auto page = reader.next();
+    assert(page && page->parameterAs<std::string>("p") == entry.expected);
+    assert((page->columnAs<double>("c") == std::vector<double>{1.5}));
+    reader.close();
+  }
+
+  for (const char *description : {"x=1", "x=1 y"}) {
+    const auto path = directory / (std::string("trailing-backslash-") +
+                                   (std::string(description).find(' ') == std::string::npos ? "1" : "2") + ".sdds");
+    sdds::LayoutBuilder builder;
+    builder.addParameter({{"p", {}, std::string("dir\\"), std::string(description), {}, sdds::Type::Double}, {}})
+        .addColumn({{"x", {}, std::string("a\\"), std::string(description), {}, sdds::Type::Double}, 0});
+    auto writer = sdds::Writer::create(path, builder.build());
+    writer.beginPage(1);
+    writer.setParameter("p", 2.5);
+    writer.setColumn("x", std::vector<double>{3.0});
+    writer.commitPage();
+    writer.close();
+    auto reader = sdds::Reader::open(path);
+    assert(reader.layout().version < 6);
+    assert(reader.layout().parameters.at(0).units == std::optional<std::string>("dir\\"));
+    assert(reader.layout().parameters.at(0).description == std::optional<std::string>(description));
+    assert(reader.layout().columns.at(0).units == std::optional<std::string>("a\\"));
+    assert(reader.layout().columns.at(0).description == std::optional<std::string>(description));
+    auto page = reader.next();
+    assert(page && page->parameterAs<double>("p") == 2.5);
+    assert((page->columnAs<double>("x") == std::vector<double>{3.0}));
+    reader.close();
+  }
+}
+
 /** @brief Reads one long value with the C library. @param dataset Open dataset. @param name Parameter name. @return Value. */
 std::int32_t cLongParameter(SDDS_DATASET *dataset, const char *name) {
   std::int32_t value = 0;
@@ -611,6 +683,7 @@ int main(int argc, char **argv) {
   rowCountMatrix(directory);
   includeMatrix(directory);
   legacyQuotedMetadata(directory);
+  legacyEscapedQuotes(directory);
   plusSignedIntegers(directory);
   fieldLengthNotDeclared(directory);
   return 0;

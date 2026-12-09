@@ -1787,7 +1787,9 @@ void printLatexHeaderGroups(FILE *fpOut, PRINT_COLUMN *printColumn, long printCo
  *
  * Outside math, _ { } % # are preceded by a backslash, ^ ~ and \ are written as \textasciicircum{},
  * \textasciitilde{} and \textbackslash{}, and < > | are set in math mode.  Inside $...$ the text is left
- * for TeX to interpret, except that & is always written as \& because it would end a table cell.
+ * for TeX to interpret, except that & is always written as \& because it would end a table cell.  A
+ * backslash followed by one of $ % & # _ { } is already escaped for TeX, so both characters are copied
+ * unchanged, inside or outside math, and an escaped \$ neither starts nor ends math.
  *
  * @param source Text to escape; NULL is returned unchanged.
  * @return A static buffer holding the escaped text, valid until the next call.
@@ -1809,6 +1811,10 @@ char *makeTexSafeString(char *source) {
     piece[1] = piece[2] = piece[3] = 0;
     if (!*source) {
       piece[0] = 0;
+    } else if (*source == '\\' && source[1] && strchr("$%&#_{}", source[1])) {
+      /* Already escaped for TeX: keep the pair, which also leaves the math state as it is. */
+      piece[0] = '\\';
+      piece[1] = *++source;
     } else if (*source == '&') {
       text = "\\&";
     } else if (inMath) {
