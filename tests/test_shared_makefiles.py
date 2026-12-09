@@ -782,6 +782,7 @@ def test_general_libraries_directory_first_lookup(build_tree, repository):
     source = shared_source(repository)
     if not (source / "Makefile.rules").is_file():
         pytest.skip(f"Sibling repository {repository} is not available")
+    require_current_shared_rules(source, repository)
     tree = build_tree
     first, second = tree / "first", tree / "second"
     first.mkdir()
