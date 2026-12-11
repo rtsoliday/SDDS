@@ -5,7 +5,7 @@ Group:		Applications/Databases
 URL:		https://www.aps.anl.gov/Accelerator-Operations-Physics
 Packager:	Robert Soliday <soliday@aps.anl.gov>
 Prefix:		%{_bindir}
-Autoreq:	0
+AutoReq:	yes
 Version:	6.0.0
 Release:	1
 Source:		SDDSToolKit-6.0.0.tar.gz

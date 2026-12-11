@@ -33,6 +33,7 @@ install -m 644 libmatlib.a %{buildroot}/usr/lib64/SDDS/libmatlib.a
 install -m 644 libnamelist.a %{buildroot}/usr/lib64/SDDS/libnamelist.a
 install -m 644 constants.h %{buildroot}%{_includedir}/SDDS/constants.h
 install -m 644 mdb.h %{buildroot}%{_includedir}/SDDS/mdb.h
+install -m 644 mdb_thread.h %{buildroot}%{_includedir}/SDDS/mdb_thread.h
 install -m 644 SDDS.h %{buildroot}%{_includedir}/SDDS/SDDS.h
 install -m 644 SDDS.hpp %{buildroot}%{_includedir}/SDDS/SDDS.hpp
 install -m 644 SDDS3.h %{buildroot}%{_includedir}/SDDS/SDDS3.h
@@ -57,6 +58,7 @@ install -m 644 fftpackC.h %{buildroot}%{_includedir}/SDDS/fftpackC.h
 /usr/lib64/SDDS/libnamelist.a
 %{_includedir}/SDDS/constants.h
 %{_includedir}/SDDS/mdb.h
+%{_includedir}/SDDS/mdb_thread.h
 %{_includedir}/SDDS/SDDS.h
 %{_includedir}/SDDS/SDDS.hpp
 %{_includedir}/SDDS/SDDS3.h
