@@ -1069,6 +1069,11 @@ long create_fft_columns(SDDS_DATASET *SDDSout, SDDS_DATASET *SDDSin, char *origN
     if (SDDS_NumberOfErrors() || (index1 = SDDS_DefineColumn(SDDSout, name, symbol, units, description, NULL, SDDS_DOUBLE, 0)) < 0)
       return 0;
     psdIntOffset = index1 - index0;
+    free(name);
+    if (units)
+      free(units);
+    free(symbol);
+    free(description);
 
     sprintf(s, "IntegPSD%s", origName + offset);
     SDDS_CopyString(&name, s);
@@ -1082,8 +1087,8 @@ long create_fft_columns(SDDS_DATASET *SDDSout, SDDS_DATASET *SDDSin, char *origN
     SDDS_CopyString(&description, s);
 
     if (origUnits && !SDDS_StringIsBlank(origUnits)) {
-      sprintf(s, "%sPower", origUnits);
-      SDDS_CopyString(&units, origUnits);
+      sprintf(s, "(%s)$a2$n", origUnits);
+      SDDS_CopyString(&units, s);
     } else
       units = NULL;
 
