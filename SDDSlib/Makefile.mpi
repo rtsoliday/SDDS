@@ -49,12 +49,15 @@ $(OBJ_DIR)/%.mpi.$(OBJEXT): %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) $(DEPFLAGS) $(if $(filter $(notdir $<), $(LIBRARY_SRC)),$(LIBRARY_CFLAGS)) -c $< $(OUTPUT)
 
 MPI_ENUM_TEST = $(OBJ_DIR)/test_sdds_enum_mpi$(EXEEXT)
+ifeq ($(OS), Windows)
+  # MPI_CC is a detection flag on Windows. Find the runtime on PATH.
+  MPIEXEC ?= mpiexec
+  # Like the serial enum test, this uses routines outside the DLL API.
+  MPI_ENUM_LIBS = $(LIBRARY_OBJS) $(addprefix $(LIB_DIR)/,$(LIBRARY_LIBS)) $(WIN_MPI_LIB)
+  MPI_ENUM_OUTPUT = /Fo$@.obj /Fe$@
+else
 MPIEXEC ?= $(dir $(lastword $(MPI_CC)))mpiexec
 # Link the archive built here, not a previously installed copy.
-ifeq ($(OS), Windows)
-MPI_ENUM_LIBS = $(LIBRARY) $(LIB_DIR)/rpnlib.lib $(LIB_DIR)/mdbmth.lib $(LIB_DIR)/mdblib.lib $(LIBRARY_LIBS) $(WIN_MPI_LIB)
-MPI_ENUM_OUTPUT = /Fe$@
-else
 MPI_ENUM_LIBS = $(LIBRARY) -L$(LIB_DIR) -lrpnlib -lmdbmth -lmdblib $(LZMA_LIB) $(GSL_LIB) $(GSLCBLAS_LIB) $(Z_LIB) -lm
 MPI_ENUM_OUTPUT = -o $@
 endif

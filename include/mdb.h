@@ -424,6 +424,7 @@ epicsShareFuncMDBLIB extern int strcmp_case_insensitive(char *s1, char *s2);
 
 epicsShareFuncMDBLIB extern char *clean_filename(char *filename);
 epicsShareFuncMDBLIB extern long fexists(const char *filename);
+epicsShareFuncMDBLIB extern int sameExistingFile(const char *path1, const char *path2);
 #define RENAME_OVERWRITE 0x0001UL
 extern long renameRobust(char *oldName, char *newName, unsigned long flags);
 

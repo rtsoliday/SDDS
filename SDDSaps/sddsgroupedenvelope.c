@@ -360,45 +360,6 @@ static int path_exists(const char *path) {
   return stat(path, &st) == 0;
 }
 
-static int same_existing_file(const char *path1, const char *path2) {
-#if defined(_WIN32)
-  BY_HANDLE_FILE_INFORMATION info1, info2;
-  HANDLE file1, file2;
-  int same = 0;
-
-  if (!path1 || !path2)
-    return 0;
-  if (_stricmp(path1, path2) == 0)
-    return 1;
-  file1 = CreateFileA(path1, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-  if (file1 == INVALID_HANDLE_VALUE)
-    return 0;
-  file2 = CreateFileA(path2, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-  if (file2 != INVALID_HANDLE_VALUE) {
-    if (GetFileInformationByHandle(file1, &info1) &&
-        GetFileInformationByHandle(file2, &info2)) {
-      same = info1.dwVolumeSerialNumber == info2.dwVolumeSerialNumber &&
-             info1.nFileIndexHigh == info2.nFileIndexHigh &&
-             info1.nFileIndexLow == info2.nFileIndexLow;
-    }
-    CloseHandle(file2);
-  }
-  CloseHandle(file1);
-  return same;
-#else
-  struct stat st1, st2;
-  if (!path1 || !path2)
-    return 0;
-  if (strcmp(path1, path2) == 0)
-    return 1;
-  if (stat(path1, &st1) != 0 || stat(path2, &st2) != 0)
-    return 0;
-  return st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
-#endif
-}
-
 static int is_directory(const char *path) {
   struct stat st;
   return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
@@ -831,7 +792,7 @@ static void collect_input_files(const char *workDir, const OPTIONS *opts, const 
         path = xmalloc(prefixLength + nameLength + 1);
         memcpy(path, globPattern, prefixLength);
         memcpy(path + prefixLength, findData.cFileName, nameLength + 1);
-        if ((!finalOutput || !same_existing_file(path, finalOutput)) &&
+        if ((!finalOutput || !sameExistingFile(path, finalOutput)) &&
             !string_list_contains(files, path))
           string_list_append_owned(files, path);
         else
@@ -856,7 +817,7 @@ static void collect_input_files(const char *workDir, const OPTIONS *opts, const 
     if (status == 0) {
       for (j = 0; j < globResult.gl_pathc; j++) {
         const char *path = globResult.gl_pathv[j];
-        if (finalOutput && same_existing_file(path, finalOutput))
+        if (finalOutput && sameExistingFile(path, finalOutput))
           continue;
         if (!string_list_contains(files, path))
           string_list_append(files, path);

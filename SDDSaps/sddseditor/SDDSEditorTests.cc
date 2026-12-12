@@ -16,9 +16,14 @@ extern "C" {
 }
 #undef QMessageBox
 #undef QInputDialog
+// mdb.h supplies a Windows sleep macro that conflicts with QThread::sleep.
+#ifdef sleep
+#undef sleep
+#endif
 #include <QElapsedTimer>
 #include <QBrush>
 #include <QCheckBox>
+#include <QLibraryInfo>
 #include <QtTest/QTest>
 #include <clocale>
 #ifndef _WIN32
@@ -4279,7 +4284,19 @@ public:
     SDDSEditor editor;
     setup(editor);
     const QByteArray oldPath = qgetenv("PATH");
-    qputenv("PATH", QFile::encodeName(QCoreApplication::applicationDirPath() + "/test-bin"));
+    auto useProbeDirectory = [](const QString &directory) {
+      QString path = directory;
+#ifdef Q_OS_WIN
+      // The probe needs the Qt runtime even when installed plot tools are hidden.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+      path += QDir::listSeparator() + QLibraryInfo::path(QLibraryInfo::BinariesPath);
+#else
+      path += QDir::listSeparator() + QLibraryInfo::location(QLibraryInfo::BinariesPath);
+#endif
+#endif
+      qputenv("PATH", QFile::encodeName(path));
+    };
+    useProbeDirectory(QCoreApplication::applicationDirPath() + "/test-bin");
     const QString capture = root + "/plot-lifetime.sdds";
     qputenv("SDDSEDITOR_PLOT_CAPTURE", QFile::encodeName(capture));
     qputenv("SDDSEDITOR_PLOT_VIEWER_HOLD", "1");
@@ -4373,7 +4390,7 @@ public:
 #endif
     require(QFile::copy(QCoreApplication::applicationDirPath() + "/test-bin/" + rendererName,
                         rendererOnly + "/" + rendererName), "install renderer probe without mpl_qt");
-    qputenv("PATH", QFile::encodeName(rendererOnly));
+    useProbeDirectory(rendererOnly);
     checkDefaultDevice(root + "/plot-default-device.sdds");
 
     qputenv("PATH", "");
@@ -5087,6 +5104,10 @@ public:
 
     // Undo targets the same parameters after the grid reflows.
     const int groupsBefore = grid->groupCount();
+    // Toolbar minimum widths and font metrics vary by platform. Constrain
+    // the panel itself so the test always crosses a group boundary.
+    const int maxWidth = editor.paramView->maximumWidth();
+    editor.paramView->setMaximumWidth(260);
     editor.resize(760, 800);
     QCoreApplication::processEvents();
     require(grid->groupCount() < groupsBefore, "a narrower panel uses fewer groups");
@@ -5094,17 +5115,23 @@ public:
     require(editor.pages[0].parameters == original, "undo after reflow restores the pasted parameters");
     require(applyCellEditWithUndo(editor.undoStack, grid, editor.parameterValueCell(4), "44"),
             "edit through the grid");
+    editor.paramView->setMaximumWidth(maxWidth);
     editor.resize(1400, 800);
     QCoreApplication::processEvents();
+    require(grid->groupCount() == groupsBefore, "a widened panel restores its groups");
     editor.undoStack->undo();
     require(editor.pages[0].parameters[4] == "4", "grid edits undo by parameter after reflow");
 
     // Selection survives a reflow.
     selection->clearSelection();
     selection->select(editor.parameterValueCell(7), QItemSelectionModel::Select);
+    editor.paramView->setMaximumWidth(260);
     editor.resize(760, 800);
     QCoreApplication::processEvents();
+    require(grid->groupCount() < groupsBefore, "the selection test reflows the grid");
     require(editor.selectedParameterRows() == QSet<int>({7}), "reflow keeps the selected parameter");
+    editor.paramView->setMaximumWidth(maxWidth);
+    QCoreApplication::processEvents();
 
     // Move Up/Down replaces dragging row headers.
     editor.paramView->selectionModel()->clearSelection();

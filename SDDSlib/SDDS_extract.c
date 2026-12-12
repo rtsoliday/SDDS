@@ -3137,7 +3137,7 @@ char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *param
 void *SDDS_GetFixedValueParameter(SDDS_DATASET *SDDS_dataset, char *parameter_name, void *memory) {
   int32_t index, type, size;
   void *data;
-  char s[SDDS_MAXLINE];
+  const char *fixed;
 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_GetFixValueParameter"))
     return (NULL);
@@ -3153,16 +3153,24 @@ void *SDDS_GetFixedValueParameter(SDDS_DATASET *SDDS_dataset, char *parameter_na
     SDDS_SetError("Unable to get parameter value--parameter data type is invalid (SDDS_GetFixedValueParameter)");
     return (NULL);
   }
+  fixed = SDDS_dataset->layout.parameter_definition[index].fixed_value;
+  if (!fixed) {
+    SDDS_SetError("Parameter has no fixed value (SDDS_GetFixedValueParameter)");
+    return NULL;
+  }
   size = SDDS_type_size[type - 1];
-  if (memory)
-    data = memory;
-  else if (!(data = SDDS_Malloc(size))) {
+  data = memory ? memory : SDDS_Malloc(size);
+  if (!data) {
     SDDS_SetError("Unable to get parameter value--parameter data size is invalid (SDDS_GetFixedValueParameter)");
     return (NULL);
   }
-  strcpy(s, SDDS_dataset->layout.parameter_definition[index].fixed_value);
-  if (!SDDS_ScanData(s, type, 0, data, 0, 1)) {
-    SDDS_SetError("Unable to retrieve fixed-value paramter--scan failed (SDDS_GetFixedValueParameter)");
+  /* SDDS_ScanData expects an initialized destination for a string. */
+  if (type == SDDS_STRING)
+    *(char **)data = NULL;
+  if (!SDDS_ScanFixedValue(fixed, type, data)) {
+    if (!memory)
+      free(data);
+    SDDS_SetError("Unable to retrieve fixed-value parameter--scan failed (SDDS_GetFixedValueParameter)");
     return (NULL);
   }
   return (data);

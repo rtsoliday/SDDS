@@ -60,12 +60,17 @@ $(OBJ_DIR)/ArrayViewer.$(OBJEXT): ArrayViewer.h
 # Checked-in regression programs; all executables and fixtures stay in OBJ_DIR.
 # QtTest comes from the same Qt kit as the editor (pkg-config, qmake or QT_DIR).
 $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT): CPPFLAGS += $(QT_TEST_CFLAGS)
+ifeq ($(OS),Windows)
+$(OBJ_DIR)/SDDSEditorTests.$(OBJEXT): CPPFLAGS += -I../../zlib
+# The compressed fixture tests use internal functions outside the DLL API.
+EDITOR_TEST_EXTRA_OBJS = ../../SDDSlib/$(if $(filter 1,$(DEV_BUILD)),$(DEV_OBJ_DIR),$(OBJ_DIR))/SDDS_lzma.$(OBJEXT)
+endif
 $(OBJ_DIR)/sddseditor_tests$(EXEEXT): LDFLAGS += $(QT_TEST_LIBS)
 
 $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT): SDDSEditor.cc SDDSEditor.h ArrayViewer.h $(OBJ_DIR)/SDDSEditor_moc.h
 
-$(OBJ_DIR)/sddseditor_tests$(EXEEXT): $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT) $(OBJ_DIR)/ArrayViewer.$(OBJEXT) $(PROD_DEPS)
-	$(LINKEXE) $(OUTPUTEXE) $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT) $(OBJ_DIR)/ArrayViewer.$(OBJEXT) $(LDFLAGS) $(LIB_LINK_DIRS) $(PROD_LIBS) $(PROD_SYS_LIBS)
+$(OBJ_DIR)/sddseditor_tests$(EXEEXT): $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT) $(OBJ_DIR)/ArrayViewer.$(OBJEXT) $(EDITOR_TEST_EXTRA_OBJS) $(PROD_DEPS)
+	$(LINKEXE) $(OUTPUTEXE) $(OBJ_DIR)/SDDSEditorTests.$(OBJEXT) $(OBJ_DIR)/ArrayViewer.$(OBJEXT) $(EDITOR_TEST_EXTRA_OBJS) $(LDFLAGS) $(LIB_LINK_DIRS) $(PROD_LIBS) $(PROD_SYS_LIBS)
 
 $(OBJ_DIR)/test-bin/sddsplot$(EXEEXT): $(OBJ_DIR)/PlotSnapshotProbe.$(OBJEXT)
 	mkdir -p $(OBJ_DIR)/test-bin

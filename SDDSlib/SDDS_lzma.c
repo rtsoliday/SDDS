@@ -45,10 +45,7 @@
 #include <lzma.h>
 #include "mdb.h"
 #include "mdb_thread.h"
-#if defined(_WIN32)
-  #define LZMA_BUF_SIZE 40960
-  #include "SDDS.h"
-#endif
+#include "SDDS.h"
 
 #if LZMA_VERSION <= UINT32_C(49990030)
 #  define LZMA_EASY_ENCODER(a, b) lzma_easy_encoder_single(a, b)
@@ -58,16 +55,9 @@
 #  define LZMA_EASY_ENCODER(a, b) lzma_easy_encoder(a, b, LZMA_CHECK_CRC32)
 #endif
 
-#define BUF_SIZE 40960
+#define BUF_SIZE LZMA_BUF_SIZE
 
 static const lzma_stream lzma_stream_init = LZMA_STREAM_INIT;
-
-struct lzmafile {
-  lzma_stream str;               /* codec stream descriptor */
-  FILE *fp;                      /* backing file descriptor */
-  char mode;                     /* access mode ('r' or 'w') */
-  unsigned char rdbuf[BUF_SIZE]; /* read buffer used by lzmaRead */
-};
 
 static MDB_THREAD_LOCK lzmaCompressionLevelLock = MDB_THREAD_LOCK_INITIALIZER;
 static int lzmaCompressionLevel = 2;
@@ -110,6 +100,7 @@ void *lzma_open(const char *path, const char *mode) {
   }
   lf->str = lzma_stream_init;
   lf->mode = mode[0];
+  lf->streamEnd = 0;
   if (mode[0] == 'r') {
 #if LZMA_VERSION <= UINT32_C(49990030)
     ret = lzma_auto_decoder(&lf->str, NULL, NULL);
@@ -178,6 +169,8 @@ long lzma_read(struct lzmafile *file, void *buf, size_t count) {
   lzma_stream *lstr;
   if (file->mode != 'r')
     return -1;
+  if (file->streamEnd)
+    return 0;
 
   lstr = &file->str;
   lstr->next_out = buf;
@@ -202,6 +195,7 @@ long lzma_read(struct lzmafile *file, void *buf, size_t count) {
       return -1;
     }
     if (ret == LZMA_STREAM_END) {
+      file->streamEnd = 1;
       break; /* EOF */
     }
   }
@@ -218,7 +212,7 @@ char *lzma_gets(char *s, int size, struct lzmafile *file) {
   int ret;
   int i = 0;
   lzma_stream *lstr;
-  if (file->mode != 'r')
+  if (file->mode != 'r' || file->streamEnd)
     return NULL;
   if (s == NULL || size < 1)
     return NULL;
@@ -253,6 +247,8 @@ char *lzma_gets(char *s, int size, struct lzmafile *file) {
     }
     // A decoder call may consume only compression metadata and produce no
     // character. Count only bytes actually written, as fgets does.
+    if (ret == LZMA_STREAM_END)
+      file->streamEnd = 1;
     if (lstr->avail_out == 0) {
       ++i;
       s[i] = '\0';
@@ -411,13 +407,8 @@ int lzma_printf(struct lzmafile *file, const char *format, ...) {
 }
 
 int lzma_eof(struct lzmafile *file) {
-  lzma_stream *lstr;
-  lstr = &file->str;
-  if (lstr->avail_in == 0) {
-    return feof(file->fp);
-  } else {
-    return 0;
-  }
+  /* Physical EOF alone also occurs when a stream is missing its trailer. */
+  return file->streamEnd && file->str.avail_in == 0 && !ferror(file->fp);
 }
 
 /* lzma_tell and lzma_seek will probably have to be 

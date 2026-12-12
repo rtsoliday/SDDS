@@ -63,6 +63,7 @@
 
 #include "mdb.h"
 #include "SDDS.h"
+#include "SDDSappend.h"
 #include "scan.h"
 #include <errno.h>
 
@@ -562,8 +563,13 @@ int main(int argc, char **argv) {
   if (append) {
     for (i = 0; i < parameters; i++) {
       int32_t index = SDDS_GetParameterIndex(&outTable, parameter[i]->name);
+      for (j = 0; j < i; j++)
+        if (strcmp(parameter[j]->name, parameter[i]->name) == 0)
+          SDDS_Bomb("Duplicate parameter name in append");
       if (index >= 0 && outTable.layout.parameter_definition[index].type != parameter[i]->type)
         SDDS_Bomb("Append requires identical parameter types");
+      if (index >= 0 && !checkFixedParameter(&outTable, index, parameter[i]->type, parameter[i]->data))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
       if (index >= 0 && parameter[i]->type == SDDS_ENUM) {
         SDDS_ENUM_DEFINITION *mapping = SDDS_CreateEnumDefinition(parameter[i]->enum_values);
         int compatible = SDDS_EnumDefinitionsEqual(mapping, outTable.layout.parameter_definition[index].enum_definition);
@@ -573,6 +579,9 @@ int main(int argc, char **argv) {
     }
     for (i = 0; i < columns; i++) {
       int32_t index = SDDS_GetColumnIndex(&outTable, column[i]->name);
+      for (j = 0; j < i; j++)
+        if (strcmp(column[j]->name, column[i]->name) == 0)
+          SDDS_Bomb("Duplicate column name in append");
       if (index >= 0 && outTable.layout.column_definition[index].type != column[i]->type)
         SDDS_Bomb("Append requires identical column types");
       if (index >= 0 && column[i]->type == SDDS_ENUM) {
@@ -584,6 +593,9 @@ int main(int argc, char **argv) {
     }
     for (i = 0; i < arrays; i++) {
       int32_t index = SDDS_GetArrayIndex(&outTable, array[i]->name);
+      for (j = 0; j < i; j++)
+        if (strcmp(array[j]->name, array[i]->name) == 0)
+          SDDS_Bomb("Duplicate array name in append");
       if (index >= 0 && outTable.layout.array_definition[index].type != array[i]->type)
         SDDS_Bomb("Append requires identical array types");
       if (index >= 0 && outTable.layout.array_definition[index].dimensions != 1)

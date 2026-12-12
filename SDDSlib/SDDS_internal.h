@@ -88,16 +88,6 @@ int32_t SDDS_MPI_BroadcastStrings(MPI_DATASET *MPI_dataset, char **strings, int6
 #if !defined(_SDDS_internal_)
 #  define _SDDS_internal_ 1
 
-#  if !defined(LZMA_BUF_SIZE)
-#    include <lzma.h>
-#    define LZMA_BUF_SIZE 4096
-struct lzmafile {
-  lzma_stream str;                    /* codec stream descriptor */
-  FILE *fp;                           /* backing file descriptor */
-  char mode;                          /* access mode ('r' or 'w') */
-  unsigned char rdbuf[LZMA_BUF_SIZE]; /* read buffer used by lzmaRead */
-};
-#  endif
 void *lzma_open(const char *path, const char *mode);
 int lzma_close(struct lzmafile *file);
 long lzma_read(struct lzmafile *file, void *buf, size_t count);

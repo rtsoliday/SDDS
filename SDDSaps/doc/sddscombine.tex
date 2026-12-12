@@ -12,11 +12,12 @@
   become enum columns; a missing parameter defaults to zero only if its mapping
   contains code zero. Sparse statistics apply only to floating-point columns;
   enum codes are taken from the selected input rows without arithmetic.
-  With \verb|-append|, incoming values of a fixed enum parameter must equal the
-  destination's fixed value. To append different states, first use
+  With \verb|-append|, each parameter fixed in the destination must have the
+  same type and value in the incoming data. To append different values, first use
   \progref{sddsconvert} to create a destination with varying parameters.
-  With \verb|-append -merge=parameterName|, an enum merge key is checked against
-  the destination's last page, including its mapping. A different key starts a new page.
+  With \verb|-append -merge=parameterName|, the merge key is compared with the
+  destination's last page. A different key starts a new page. Enum mappings must match.
+  If the destination omits the key, the first appended page continues the last group.
   Generated \verb|Filename| and \verb|NumberCombined| fields require string and
   long types, respectively; enum fields with these reserved metadata names are rejected
   when the program assigns that metadata.
@@ -51,7 +52,7 @@
       to floating-point columns and take other values from the group's last row.
       Omit any incomplete group at the end of a page.
       \item \verb|-collapse| --- Specifies collapsing the data, as done by \verb|sddscollapse|.
-      \item \verb|-append| --- Appends to the first input file. With \verb|-merge|, rows are appended to its last page; a change in an enum merge key starts a new page.
+      \item \verb|-append| --- Appends to the first input file. With \verb|-merge|, rows are appended to its last page until the merge key changes.
       \item \verb|-recover[=clip]| --- Keeps recoverable data from corrupted input and continues with later input files. With \verb|clip|, the corrupted page is discarded. Read errors handled by recovery are reported as warnings.
       \item \verb|-xzLevel=integer| --- Sets the LZMA compression level when writing \verb|.xz| files.
       \item \verb|-threads=number| --- Specifies the number of input files to read concurrently in ordinary combine mode. The default is 1. At most this many input files have a page loaded at one time, and output pages are still written serially in command-line order. Merge, collapse, append, and recover modes are processed serially.

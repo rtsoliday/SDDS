@@ -64,6 +64,7 @@
 #include "mdb.h"
 #include "scan.h"
 #include "SDDS.h"
+#include "SDDSappend.h"
 
 /* Enumeration for option types */
 enum option_type {
@@ -130,13 +131,12 @@ char *USAGE =
   "Data is added from files in the order that they are listed on the command line. A new parameter ('Filename') is added to show the source of each page.\n\n"
   "Program by Michael Borland. (" __DATE__ " " __TIME__ ", SVN revision: " SVN_VERSION ")\n";
 
-long SDDS_CompareParameterValues(void *param1, void *param2, long type);
 long keep_element(char *name, char **delete, long deletions, char **retain, long retentions);
 void *SDDS_GetParameterMod(SDDS_DATASET *SDDS_dataset, SDDS_DATASET *SDDS_output, char *parameter_name, void *memory);
 static void WriteStandardPage(SDDS_DATASET *SDDS_output, SDDS_DATASET *SDDS_input, char *inputfile, long inputfiles);
 static int CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **inputfile, long inputfiles, long sparse, int32_t sparse_statistics, long nColumns, int threads);
 static int checkMetadataType(SDDS_DATASET *dataset, const char *name, int collapse, int32_t expectedType);
-static int checkFixedEnumParameters(SDDS_DATASET *output, SDDS_DATASET *input);
+static int checkFixedParameters(SDDS_DATASET *output, SDDS_DATASET *input);
 static int checkEnumLayouts(SDDS_DATASET *output, SDDS_DATASET *input, int collapse);
 
 #define COLUMN_MODE 0
@@ -175,7 +175,8 @@ int main(int argc, char **argv) {
   SCANNED_ARG *s_arg;
   long buffer[16];
   char *param, *last_param, *this_param, *text, *contents, **column;
-  long param_index, param_type, param_size, output_pending;
+  long param_index, param_type, output_pending;
+  int keyChanged = 0;
   SDDS_ENUM_DEFINITION *paramEnumDefinition = NULL;
   unsigned long pipeFlags, majorOrderFlag;
   long xzLevel = SDDS_GetLZMACompressionLevel();
@@ -195,7 +196,7 @@ int main(int argc, char **argv) {
   if (argc < 3)
     bomb(NULL, USAGE);
 
-  setPageNumber = allocated_rows = param_type = param_size = 0;
+  setPageNumber = allocated_rows = param_type = 0;
   last_param = this_param = NULL;
   column = NULL;
   inputfile = NULL;
@@ -251,7 +252,7 @@ int main(int argc, char **argv) {
         param = NULL;
         nMerge = -1;
         if (s_arg[i_arg].n_items == 2) {
-          if (isdigit(s_arg[i_arg].list[1][0])) {
+          if (isdigit((unsigned char)s_arg[i_arg].list[1][0])) {
             if (!sscanf(s_arg[i_arg].list[1], "%ld", &nMerge))
               bomb("invalid -merge syntax (could not scan number of pages)", USAGE);
           } else
@@ -410,8 +411,8 @@ int main(int argc, char **argv) {
     inputfile[0] = outputfile = NULL;
   }
 
-  for (i = 0; i < inputfiles; i++)
-    if (inputfile[i] && outputfile && strcmp(inputfile[i], outputfile) == 0)
+  for (i = append ? 1 : 0; i < inputfiles; i++)
+    if (sameExistingFile(inputfile[i], append ? inputfile[0] : outputfile))
       SDDS_Bomb("Output file is also an input file.");
 
   if (append) {
@@ -426,17 +427,13 @@ int main(int argc, char **argv) {
     if (SDDS_NumberOfErrors())
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
     if (merge && param && (param_index = SDDS_GetParameterIndex(&SDDS_output, param)) >= 0) {
-      if (SDDS_GetParameterType(&SDDS_output, param_index) == SDDS_ENUM) {
-        /* The existing last page participates in the first enum merge comparison.
-         * Otherwise the first appended input seeds the comparison, as before. */
-        param_size = SDDS_GetTypeSize(param_type = SDDS_ENUM);
-        this_param = tmalloc(param_size);
-        last_param = tmalloc(param_size);
-        if (!(paramEnumDefinition = SDDS_CreateEnumDefinition(SDDS_output.layout.parameter_definition[param_index].enum_values)) ||
-            !SDDS_GetParameter(&SDDS_output, param, this_param))
-          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-        memcpy(last_param, this_param, param_size);
-      }
+      /* If the key was excluded, the first appended page seeds the comparison. */
+      param_type = SDDS_GetParameterType(&SDDS_output, param_index);
+      if (param_type == SDDS_ENUM &&
+          !(paramEnumDefinition = SDDS_CreateEnumDefinition(SDDS_output.layout.parameter_definition[param_index].enum_values)))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      if (!(this_param = SDDS_GetParameter(&SDDS_output, param, NULL)))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
     }
     iFile = 1;
   } else {
@@ -632,55 +629,35 @@ int main(int argc, char **argv) {
           /* user doesn't want this page, or it can't be recovered */
           break;
       }
-      if (append && !checkFixedEnumParameters(&SDDS_output, &SDDS_input))
+      if (append && !checkFixedParameters(&SDDS_output, &SDDS_input))
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
       if (param) {
         if (first_page) {
           if ((param_index = SDDS_GetParameterIndex(&SDDS_input, param)) < 0)
             SDDS_Bomb("-merge parameter not in input file(s)");
-          if (param_type) {
-            if (param_type != SDDS_GetParameterType(&SDDS_input, param_index))
-              SDDS_Bomb("-merge parameter changes type in subsequent files");
-            if (param_type == SDDS_ENUM) {
-              if (!SDDS_EnumDefinitionsEqual(paramEnumDefinition,
-                                             SDDS_input.layout.parameter_definition[param_index].enum_definition))
-                SDDS_Bomb("Incompatible enum mappings for -merge parameter; use explicit remapping");
-            }
-            /* Compare the first page of this file with the last page of the previous one. */
-            memcpy(last_param, this_param, param_size);
-          } else {
-            param_size = SDDS_GetTypeSize(param_type = SDDS_GetParameterType(&SDDS_input, param_index));
-            /* Keep the comparison dictionary after the first input is terminated,
-             * even when the merge parameter is omitted from the output. */
-            if (param_type == SDDS_ENUM &&
-                !(paramEnumDefinition = SDDS_CreateEnumDefinition(SDDS_input.layout.parameter_definition[param_index].enum_values)))
+          if (param_type && param_type != SDDS_GetParameterType(&SDDS_input, param_index))
+            SDDS_Bomb("-merge parameter changes type in subsequent files");
+          param_type = SDDS_GetParameterType(&SDDS_input, param_index);
+          if (param_type == SDDS_ENUM) {
+            PARAMETER_DEFINITION *definition = SDDS_input.layout.parameter_definition + param_index;
+            if (paramEnumDefinition && !SDDS_EnumDefinitionsEqual(paramEnumDefinition, definition->enum_definition))
+              SDDS_Bomb("Incompatible enum mappings for -merge parameter; use explicit remapping");
+            if (!paramEnumDefinition && !(paramEnumDefinition = SDDS_CreateEnumDefinition(definition->enum_values)))
               SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-            this_param = tmalloc(param_size);
-            last_param = tmalloc(param_size);
-            if (!SDDS_GetParameter(&SDDS_input, param, last_param))
-              SDDS_Bomb("error getting value for -merge parameter");
           }
-        } else {
-          memcpy(last_param, this_param, param_size);
         }
-        if (!SDDS_GetParameter(&SDDS_input, param, this_param))
+        /* Own one key across file boundaries, including its string storage. */
+        last_param = this_param;
+        if (!(this_param = SDDS_GetParameter(&SDDS_input, param, NULL)))
           SDDS_Bomb("error getting value for -merge parameter");
+        keyChanged = last_param && !parameterValuesEqual(this_param, last_param, param_type);
+        if (last_param && param_type == SDDS_STRING)
+          free(*(char **)last_param);
+        free(last_param);
       }
-#ifdef DEBUG
-      if (param) {
-        fprintf(stderr, "parameter %s = ", param);
-        SDDS_PrintTypedValue(this_param, 0, param_type, NULL, stderr, 0);
-        fprintf(stderr, " now (was ");
-        SDDS_PrintTypedValue(last_param, 0, param_type, NULL, stderr, 0);
-        fprintf(stderr, ")\n");
-      }
-#endif
       if (collapse) {
-        if (merge && param) {
-          if (SDDS_CompareParameterValues(this_param, last_param, param_type) != 0 && output_pending) {
-            output_pending = 0;
-          }
-        }
+        if (merge && param && keyChanged)
+          output_pending = 0;
         if (!merge || (!param && first_data && first_page) || (param && !output_pending)) {
           if (page > allocated_rows) {
             if (!SDDS_LengthenTable(&SDDS_output, ROW_INCREMENT)) {
@@ -762,11 +739,7 @@ int main(int argc, char **argv) {
             }
           }
         } else {
-#ifdef DEBUG
-          if (SDDS_CompareParameterValues(this_param, last_param, param_type) != 0)
-            fprintf(stderr, "Parameter value has changed\n");
-#endif
-          if (SDDS_CompareParameterValues(this_param, last_param, param_type) != 0 && output_pending) {
+          if (keyChanged && output_pending) {
             if (SDDS_GetParameterIndex(&SDDS_output, "NumberCombined") >= 0) {
               if (!SDDS_SetParameters(&SDDS_output, SDDS_SET_BY_NAME | SDDS_PASS_BY_VALUE, "NumberCombined", inputfiles, NULL)) {
                 SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
@@ -847,8 +820,9 @@ int main(int argc, char **argv) {
     exit(EXIT_FAILURE);
   }
   SDDS_FreeEnumDefinition(paramEnumDefinition);
+  if (this_param && param_type == SDDS_STRING)
+    free(*(char **)this_param);
   free(this_param);
-  free(last_param);
 
   return EXIT_SUCCESS;
 }
@@ -898,27 +872,16 @@ static int checkMetadataType(SDDS_DATASET *dataset, const char *name, int collap
   return 0;
 }
 
-/** @brief Reject incoming states that cannot be represented by a fixed enum header. */
-static int checkFixedEnumParameters(SDDS_DATASET *output, SDDS_DATASET *input) {
-  int32_t i, index, value;
-  char message[256];
-
+/** @brief Check all fixed parameters, including those omitted by row-only merges. */
+static int checkFixedParameters(SDDS_DATASET *output, SDDS_DATASET *input) {
+  int32_t i, index;
   for (i = 0; i < output->layout.n_parameters; i++) {
     PARAMETER_DEFINITION *definition = output->layout.parameter_definition + i;
-    if (definition->type != SDDS_ENUM || !definition->fixed_value)
-      continue;
-    if ((index = SDDS_GetParameterIndex(input, definition->name)) < 0)
+    if (!definition->fixed_value || (index = SDDS_GetParameterIndex(input, definition->name)) < 0)
       continue;
     if (!SDDS_CheckEnumFieldCompatibility(output, input, PARAMETER_MODE, i, index) ||
-        !SDDS_GetParameter(input, definition->name, &value))
+        !checkFixedParameter(output, i, SDDS_GetParameterType(input, index), input->parameter[index]))
       return 0;
-    /* Fixed enum codes have already been validated while reading the layout. */
-    if (value != (int32_t)strtol(definition->fixed_value, NULL, 10)) {
-      snprintf(message, sizeof(message), "Cannot append: fixed enum parameter %.120s has a different value; convert the destination to a varying parameter first",
-               definition->name);
-      SDDS_SetError(message);
-      return 0;
-    }
   }
   return 1;
 }
@@ -1146,51 +1109,6 @@ void *SDDS_GetParameterMod(SDDS_DATASET *SDDS_dataset, SDDS_DATASET *SDDS_output
       return (NULL);
   }
   return (data);
-}
-
-long SDDS_CompareParameterValues(void *param1, void *param2, long type) {
-  double ddiff;
-  int64_t ldiff;
-  char cdiff;
-
-  switch (type) {
-  case SDDS_FLOAT:
-    ddiff = *((float *)param1) - *((float *)param2);
-    return ddiff < 0 ? -1 : ddiff > 0 ? 1 : 0;
-  case SDDS_DOUBLE:
-    ddiff = *((double *)param1) - *((double *)param2);
-    return ddiff < 0 ? -1 : ddiff > 0 ? 1 : 0;
-  case SDDS_LONG64:
-    ldiff = *((int64_t *)param1) - *((int64_t *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_ULONG64:
-    ldiff = *((uint64_t *)param1) - *((uint64_t *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_ENUM:
-    return *((int32_t *)param1) < *((int32_t *)param2) ? -1 :
-      *((int32_t *)param1) > *((int32_t *)param2) ? 1 : 0;
-  case SDDS_LONG:
-    ldiff = *((int32_t *)param1) - *((int32_t *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_ULONG:
-    ldiff = *((uint32_t *)param1) - *((uint32_t *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_SHORT:
-    ldiff = *((short *)param1) - *((short *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_USHORT:
-    ldiff = *((unsigned short *)param1) - *((unsigned short *)param2);
-    return ldiff < 0 ? -1 : ldiff > 0 ? 1 : 0;
-  case SDDS_CHARACTER:
-    cdiff = (short)*((char *)param1) - (short)*((char *)param2);
-    return cdiff < 0 ? -1 : cdiff > 0 ? 1 : 0;
-  case SDDS_STRING:
-    return strcmp(*(char **)param1, *(char **)param2);
-  default:
-    SDDS_SetError("Problem doing data comparison--invalid data type (SDDS_CompareParameterValues)");
-    SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
-    exit(EXIT_FAILURE);
-  }
 }
 
 long keep_element(char *name, char **delete, long deletions, char **retain, long retentions) {

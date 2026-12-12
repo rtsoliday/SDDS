@@ -18,6 +18,9 @@
  */
 
 #include "mdb.h"
+#if defined(_WIN32)
+#include <errno.h>
+#endif
 
 long replaceFile(char *file, char *replacement) {
   if (renameRobust(file, replacement, RENAME_OVERWRITE)) {
@@ -29,29 +32,36 @@ long replaceFile(char *file, char *replacement) {
   return 1;
 }
 
-long renameRobust(char *oldName, char *newName, unsigned long flags)
-/* returns 0 on success, 1 on failure, just like ANSI rename() */
-{
-  char buffer[1024];
-  /*
-  if (fexists(newName) && flags&RENAME_OVERWRITE) {
-    remove(newName);
+/** @brief Move a file, using the original copy-and-delete fallback on POSIX. */
+long renameRobust(char *oldName, char *newName, unsigned long flags) {
+#if defined(_WIN32)
+  DWORD moveFlags = MOVEFILE_COPY_ALLOWED;
+  if (flags & RENAME_OVERWRITE)
+    moveFlags |= MOVEFILE_REPLACE_EXISTING;
+  if (MoveFileExA(oldName, newName, moveFlags))
+    return 0;
+  switch (GetLastError()) {
+  case ERROR_FILE_NOT_FOUND:
+  case ERROR_PATH_NOT_FOUND:
+    errno = ENOENT;
+    break;
+  case ERROR_ALREADY_EXISTS:
+  case ERROR_FILE_EXISTS:
+    errno = EEXIST;
+    break;
+  default:
+    errno = EACCES;
+    break;
   }
-  if (fexists(newName))
-    return 1; 
-*/
+  return 1;
+#else
+  char buffer[1024];
   if (fexists(newName) && !(flags & RENAME_OVERWRITE))
     return 1;
 
-  /* try using the system-provided version first */
   if (rename(oldName, newName) == 0)
     return 0;
-    /* do a copy-and-delete operation */
-#if defined(_WIN32)
-  sprintf(buffer, "copy %s %s", oldName, newName);
-#else
   sprintf(buffer, "cp %s %s", oldName, newName);
-#endif
   {
     int ret = system(buffer);
     (void)ret;
@@ -62,6 +72,7 @@ long renameRobust(char *oldName, char *newName, unsigned long flags)
   }
   remove(oldName); /* ignore return value */
   return 0;
+#endif
 }
 
 /**

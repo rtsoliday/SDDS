@@ -234,6 +234,7 @@ extern "C" {
     FILE *fp;               /* backing file descriptor */
     char mode;              /* access mode ('r' or 'w') */
     unsigned char rdbuf[LZMA_BUF_SIZE];  /* read buffer used by lzmaRead */
+    unsigned char streamEnd; /* decoder verified the end of the input stream */
   };
 #endif
 

@@ -41,6 +41,8 @@
 #endif
 
 double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder);
+static int32_t readFloat80Values(void *target, int64_t size, SDDS_FILEBUFFER *buffer, int32_t byteOrder,
+                                 FILE *fp, struct lzmafile *lzmafp, gzFile gzfp);
 static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
 static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
 
@@ -128,7 +130,7 @@ int32_t SDDS_SetDefaultIOBufferSize(int32_t newValue) {
  *
  * This function reads `targetSize` bytes from the file `fp` into the memory pointed to by `target`.
  * It uses the provided `fBuffer` to buffer file data, improving read performance. If the data type
- * is `SDDS_LONGDOUBLE` and the `long double` precision is not 18 digits, it handles conversion to
+ * is `SDDS_LONGDOUBLE` and `long double` has the same size as `double`, it handles conversion to
  * double precision if the environment variable `SDDS_LONGDOUBLE_64BITS` is not set.
  *
  * If `target` is NULL, the function skips over `targetSize` bytes in the file.
@@ -143,52 +145,19 @@ int32_t SDDS_SetDefaultIOBufferSize(int32_t newValue) {
  * @return Returns 1 on success; returns 0 on error.
  */
 int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t type, int32_t byteOrder) {
-  int float80tofloat64 = 0;
-  if ((LDBL_DIG != 18) && (type == SDDS_LONGDOUBLE)) {
-    if (getenv("SDDS_LONGDOUBLE_64BITS") == NULL) {
-      targetSize *= 2;
-      float80tofloat64 = 1;
-    }
-  }
+  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
+    return readFloat80Values(target, targetSize, fBuffer, byteOrder, fp, NULL, NULL);
   if (!fBuffer->bufferSize) {
     /* just read into users buffer or seek if no buffer given */
     if (!target)
       return !fseek(fp, (long)targetSize, SEEK_CUR);
-    else {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < targetSize) {
-          if (fread(&x, (size_t)1, 16, fp) != 16)
-            return 0;
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + shift, &d, 8);
-          shift += 16;
-        }
-        return 1;
-      } else {
-        return fread(target, (size_t)1, (size_t)targetSize, fp) == targetSize;
-      }
-    }
+    else
+      return fread(target, (size_t)1, (size_t)targetSize, fp) == targetSize;
   }
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
     /* sufficient data is already in the buffer */
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < targetSize) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target, (char *)fBuffer->data, targetSize);
-      }
-    }
+    if (target)
+      memcpy((char *)target, (char *)fBuffer->data, targetSize);
     fBuffer->data += targetSize;
     return 1;
   } else {
@@ -199,21 +168,8 @@ int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEB
     /* first, use the data that is already available. this cleans out the buffer */
     if ((offset = fBuffer->bytesLeft)) {
       /* some data is available in the buffer */
-      if (target) {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < offset) {
-            memcpy(x, (char *)fBuffer->data + shift, 16);
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + shift, &d, 8);
-            shift += 16;
-          }
-        } else {
-          memcpy((char *)target, (char *)fBuffer->data, offset);
-        }
-      }
+      if (target)
+        memcpy((char *)target, (char *)fBuffer->data, offset);
       bytesNeeded = targetSize - offset;
       fBuffer->bytesLeft = 0;
     } else {
@@ -225,43 +181,15 @@ int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEB
       /* just read what is needed directly into user's memory or seek */
       if (!target)
         return !fseek(fp, (long)bytesNeeded, SEEK_CUR);
-      else {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < bytesNeeded) {
-            if (fread(&x, (size_t)1, 16, fp) != 16)
-              return 0;
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + offset + shift, &d, 8);
-            shift += 16;
-          }
-          return 1;
-        } else {
-          return fread((char *)target + offset, (size_t)1, (size_t)bytesNeeded, fp) == bytesNeeded;
-        }
-      }
+      else
+        return fread((char *)target + offset, (size_t)1, (size_t)bytesNeeded, fp) == bytesNeeded;
     }
 
     /* fill the buffer */
     if ((fBuffer->bytesLeft = fread(fBuffer->data, (size_t)1, (size_t)fBuffer->bufferSize, fp)) < bytesNeeded)
       return 0;
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < bytesNeeded) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + offset + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
-      }
-    }
+    if (target)
+      memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
     fBuffer->data += bytesNeeded;
     fBuffer->bytesLeft -= bytesNeeded;
     return 1;
@@ -273,7 +201,7 @@ int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEB
  *
  * This function reads `targetSize` bytes from the LZMA-compressed file `lzmafp` into the memory
  * pointed to by `target`. It uses the provided `fBuffer` to buffer file data, improving read performance.
- * If the data type is `SDDS_LONGDOUBLE` and the `long double` precision is not 18 digits, it handles
+ * If the data type is `SDDS_LONGDOUBLE` and `long double` has the same size as `double`, it handles
  * conversion to double precision if the environment variable `SDDS_LONGDOUBLE_64BITS` is not set.
  *
  * If `target` is NULL, the function skips over `targetSize` bytes in the file.
@@ -290,54 +218,23 @@ int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEB
  * @note This function requires that `fBuffer->bufferSize` is non-zero. If it is zero, an error is set.
  */
 int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile *lzmafp, SDDS_FILEBUFFER *fBuffer, int32_t type, int32_t byteOrder) {
-  int float80tofloat64 = 0;
   if (!fBuffer->bufferSize) {
     SDDS_SetError("You must presently have a nonzero file buffer to use LZMA (reading/writing .lzma or .xz files)");
     return 0;
   }
-  if ((LDBL_DIG != 18) && (type == SDDS_LONGDOUBLE)) {
-    if (getenv("SDDS_LONGDOUBLE_64BITS") == NULL) {
-      targetSize *= 2;
-      float80tofloat64 = 1;
-    }
-  }
+  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
+    return readFloat80Values(target, targetSize, fBuffer, byteOrder, NULL, lzmafp, NULL);
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < targetSize) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target, (char *)fBuffer->data, targetSize);
-      }
-    }
+    if (target)
+      memcpy((char *)target, (char *)fBuffer->data, targetSize);
     fBuffer->data += targetSize;
     return 1;
   } else {
     int64_t bytesNeeded, offset;
     fBuffer->bytesLeft += targetSize;
     if ((offset = fBuffer->bytesLeft)) {
-      if (target) {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < offset) {
-            memcpy(x, (char *)fBuffer->data + shift, 16);
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + shift, &d, 8);
-            shift += 16;
-          }
-        } else {
-          memcpy((char *)target, (char *)fBuffer->data, offset);
-        }
-      }
+      if (target)
+        memcpy((char *)target, (char *)fBuffer->data, offset);
       bytesNeeded = targetSize - offset;
       fBuffer->bytesLeft = 0;
     } else {
@@ -349,42 +246,14 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
       /* just read what is needed directly into user's memory or seek */
       if (!target)
         return !lzma_seek(lzmafp, (long)bytesNeeded, SEEK_CUR);
-      else {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < bytesNeeded) {
-            if (lzma_read(lzmafp, &x, 16) != 16)
-              return 0;
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + offset + shift, &d, 8);
-            shift += 16;
-          }
-          return 1;
-        } else {
-          return lzma_read(lzmafp, (char *)target + offset, (size_t)bytesNeeded) == bytesNeeded;
-        }
-      }
+      else
+        return lzma_read(lzmafp, (char *)target + offset, (size_t)bytesNeeded) == bytesNeeded;
     }
 
     if ((fBuffer->bytesLeft = lzma_read(lzmafp, fBuffer->data, (size_t)fBuffer->bufferSize)) < bytesNeeded)
       return 0;
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < bytesNeeded) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + offset + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
-      }
-    }
+    if (target)
+      memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
     fBuffer->data += bytesNeeded;
     fBuffer->bytesLeft -= bytesNeeded;
     return 1;
@@ -397,7 +266,7 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
  *
  * This function reads `targetSize` bytes from the GZIP-compressed file `gzfp` into the memory
  * pointed to by `target`. It uses the provided `fBuffer` to buffer file data, improving read performance.
- * If the data type is `SDDS_LONGDOUBLE` and the `long double` precision is not 18 digits, it handles
+ * If the data type is `SDDS_LONGDOUBLE` and `long double` has the same size as `double`, it handles
  * conversion to double precision if the environment variable `SDDS_LONGDOUBLE_64BITS` is not set.
  *
  * If `target` is NULL, the function skips over `targetSize` bytes in the file.
@@ -414,54 +283,23 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
  * @note This function requires that `fBuffer->bufferSize` is non-zero. If it is zero, an error is set.
  */
 int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t type, int32_t byteOrder) {
-  int float80tofloat64 = 0;
   if (!fBuffer->bufferSize) {
     SDDS_SetError("You must presently have a nonzero file buffer to use zLib (reading/writing .gz files)");
     return 0;
   }
-  if ((LDBL_DIG != 18) && (type == SDDS_LONGDOUBLE)) {
-    if (getenv("SDDS_LONGDOUBLE_64BITS") == NULL) {
-      targetSize *= 2;
-      float80tofloat64 = 1;
-    }
-  }
+  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
+    return readFloat80Values(target, targetSize, fBuffer, byteOrder, NULL, NULL, gzfp);
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < targetSize) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target, (char *)fBuffer->data, targetSize);
-      }
-    }
+    if (target)
+      memcpy((char *)target, (char *)fBuffer->data, targetSize);
     fBuffer->data += targetSize;
     return 1;
   } else {
     int64_t bytesNeeded, offset;
     fBuffer->bytesLeft += targetSize;
     if ((offset = fBuffer->bytesLeft)) {
-      if (target) {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < offset) {
-            memcpy(x, (char *)fBuffer->data + shift, 16);
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + shift, &d, 8);
-            shift += 16;
-          }
-        } else {
-          memcpy((char *)target, (char *)fBuffer->data, offset);
-        }
-      }
+      if (target)
+        memcpy((char *)target, (char *)fBuffer->data, offset);
       bytesNeeded = targetSize - offset;
       fBuffer->bytesLeft = 0;
     } else {
@@ -473,48 +311,58 @@ int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDD
       /* just read what is needed directly into user's memory or seek */
       if (!target)
         return !gzseek(gzfp, bytesNeeded, SEEK_CUR);
-      else {
-        if (float80tofloat64) {
-          unsigned char x[16];
-          double d;
-          int64_t shift = 0;
-          while (shift < bytesNeeded) {
-            if (gzread(gzfp, &x, 16) != 16)
-              return 0;
-            d = makeFloat64FromFloat80(x, byteOrder);
-            memcpy((char *)target + offset + shift, &d, 8);
-            shift += 16;
-          }
-          return 1;
-        } else {
-          return gzread(gzfp, (char *)target + offset, bytesNeeded) == bytesNeeded;
-        }
-      }
+      else
+        return gzread(gzfp, (char *)target + offset, bytesNeeded) == bytesNeeded;
     }
 
     if ((fBuffer->bytesLeft = gzread(gzfp, fBuffer->data, fBuffer->bufferSize)) < bytesNeeded)
       return 0;
-    if (target) {
-      if (float80tofloat64) {
-        unsigned char x[16];
-        double d;
-        int64_t shift = 0;
-        while (shift < bytesNeeded) {
-          memcpy(x, (char *)fBuffer->data + shift, 16);
-          d = makeFloat64FromFloat80(x, byteOrder);
-          memcpy((char *)target + offset + shift, &d, 8);
-          shift += 16;
-        }
-      } else {
-        memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
-      }
-    }
+    if (target)
+      memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
     fBuffer->data += bytesNeeded;
     fBuffer->bytesLeft -= bytesNeeded;
     return 1;
   }
 }
 #endif
+
+/** @brief Decode padded 80-bit values into consecutive native doubles.
+ *
+ * Read complete wire values through the byte readers, even when a value spans
+ * two buffer fills. The caller supplies a destination size in native bytes.
+ */
+static int32_t readFloat80Values(void *target, int64_t size, SDDS_FILEBUFFER *buffer, int32_t byteOrder,
+                                 FILE *fp, struct lzmafile *lzmafp, gzFile gzfp) {
+  unsigned char raw[64][16];
+  int64_t remaining = size / (int64_t)sizeof(double);
+  if (size < 0 || size % sizeof(double))
+    return 0;
+  while (remaining) {
+    int64_t i, count = remaining < 64 ? remaining : 64;
+    int64_t bytes = count * sizeof(raw[0]);
+    int32_t ok;
+#if defined(zLib)
+    if (gzfp)
+      ok = SDDS_GZipBufferedRead(raw, bytes, gzfp, buffer, SDDS_CHARACTER, 0);
+    else
+#endif
+    if (lzmafp)
+      ok = SDDS_LZMABufferedRead(raw, bytes, lzmafp, buffer, SDDS_CHARACTER, 0);
+    else
+      ok = SDDS_BufferedRead(raw, bytes, fp, buffer, SDDS_CHARACTER, 0);
+    if (!ok)
+      return 0;
+    if (target) {
+      for (i = 0; i < count; i++) {
+        double value = makeFloat64FromFloat80(raw[i], byteOrder);
+        memcpy(target, &value, sizeof(value));
+        target = (char *)target + sizeof(value);
+      }
+    }
+    remaining -= count;
+  }
+  return 1;
+}
 
 /**
  * Writes data to a file using a buffer to optimize performance.
@@ -6005,86 +5853,32 @@ int32_t SDDS_UpdateNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset, uint32_t mode
  *       the function translates the value with inherent precision loss.
  */
 double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder) {
-  int exponent;
-  uint64_t mantissa;
-  unsigned char d[8] = {0};
+  int i, exponent;
+  uint64_t significand = 0;
   double result;
 
+  /* SDDS_SwapLongDouble reverses the first 12 bytes of a padded x87 value. */
   if (byteOrder == SDDS_BIGENDIAN_SEEN) {
-    /* conversion is done in little endian */
-    char xx;
-    int i;
     for (i = 0; i < 6; i++) {
-      xx = x[0 + i];
-      x[0 + i] = x[11 - i];
-      x[11 - i] = xx;
+      unsigned char tmp = x[i];
+      x[i] = x[11 - i];
+      x[11 - i] = tmp;
     }
   }
+  exponent = ((x[9] & 0x7f) << 8) | x[8];
+  for (i = 7; i >= 0; i--)
+    significand = (significand << 8) | x[i];
 
-  exponent = (((x[9] << 8) | x[8]) & 0x7FFF);
-  mantissa =
-    ((uint64_t)x[7] << 56) | ((uint64_t)x[6] << 48) | ((uint64_t)x[5] << 40) | ((uint64_t)x[4] << 32) |
-    ((uint64_t)x[3] << 24) | ((uint64_t)x[2] << 16) | ((uint64_t)x[1] << 8) | (uint64_t)x[0];
+  /* The leading integer bit is explicit. Let ldexp handle double subnormals. */
+  if (exponent == 0x7fff)
+    result = significand == (UINT64_C(1) << 63) ? INFINITY : NAN;
+  else
+    result = ldexp((double)significand, (exponent ? exponent : 1) - 16383 - 63);
+  if (x[9] & 0x80)
+    result = -result;
 
-  d[7] = x[9] & 0x80; /* Set sign. */
-
-  if ((exponent == 0x7FFF) || (exponent == 0)) {
-    /* Infinite, NaN or denormal */
-    if (exponent == 0x7FFF) {
-      /* Infinite or NaN */
-      d[7] |= 0x7F;
-      d[6] = 0xF0;
-    } else {
-      /* Otherwise it's denormal. It cannot be represented as double. Translate as singed zero. */
-      memcpy(&result, d, 8);
-      return result;
-    }
-  } else {
-    /* Normal number. */
-    exponent = exponent - 0x3FFF + 0x03FF; /*< exponent for double precision. */
-
-    if (exponent <= -52) /*< Too small to represent. Translate as (signed) zero. */
-    {
-      memcpy(&result, d, 8);
-      return result;
-    } else if (exponent < 0) {
-      /* Denormal, exponent bits are already zero here. */
-    } else if (exponent >= 0x7FF) /*< Too large to represent. Translate as infinite. */
-    {
-      d[7] |= 0x7F;
-      d[6] = 0xF0;
-      memset(d, 0x00, 6);
-      memcpy(&result, d, 8);
-      return result;
-    } else {
-      /* Representable number */
-      d[7] |= (exponent & 0x7F0) >> 4;
-      d[6] |= (exponent & 0xF) << 4;
-    }
-  }
-  /* Translate mantissa. */
-
-  mantissa >>= 11;
-
-  if (exponent < 0) {
-    /* Denormal, further shifting is required here. */
-    mantissa >>= (-exponent + 1);
-  }
-
-  d[0] = mantissa & 0xFF;
-  d[1] = (mantissa >> 8) & 0xFF;
-  d[2] = (mantissa >> 16) & 0xFF;
-  d[3] = (mantissa >> 24) & 0xFF;
-  d[4] = (mantissa >> 32) & 0xFF;
-  d[5] = (mantissa >> 40) & 0xFF;
-  d[6] |= (mantissa >> 48) & 0x0F;
-
-  memcpy(&result, d, 8);
-
-  if (byteOrder == SDDS_BIGENDIAN_SEEN) {
-    /* convert back to big endian  */
+  /* The ordinary non-native reader swaps the entire page after conversion. */
+  if (byteOrder == SDDS_BIGENDIAN_SEEN)
     SDDS_SwapDouble(&result);
-  }
-
   return result;
 }

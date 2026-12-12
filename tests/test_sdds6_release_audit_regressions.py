@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sdds_test_utils import BIN_DIR
+from sdds_test_utils import BIN_DIR, IS_DARWIN_ARM64, IS_WINDOWS
 
 
 def run(tool, *args, check=True):
@@ -23,6 +23,198 @@ def run(tool, *args, check=True):
 
 def stream(path, *args):
   return run("sdds2stream", path, *args).stdout.split()
+
+
+COMPRESSIONS = [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)]
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+@pytest.mark.parametrize("definitions,counts,page,partial", [
+  ("&parameter name=p, type=long &end\n", "", "5\n1\n42\n", "6\n"),
+  ("&array name=a, type=long &end\n", "", "1\n5\n1\n42\n", "1\n6\n"),
+  ("&parameter name=p, type=long &end\n&array name=a, type=long &end\n",
+   "", "5\n1\n10\n1\n42\n", "6\n"),
+  ("&column name=y, type=long &end\n", ", no_row_counts=1, lines_per_row=0", "5 42\n\n", "6\n"),
+], ids=["before-count", "after-array", "before-array", "uncounted-row"])
+def test_ascii_partial_page(tmp_path, suffix, compress, definitions, counts, page, partial):
+  source = tmp_path / f"input.sdds{suffix}"
+  header = (f"SDDS1\n{definitions}&column name=x, type=long &end\n"
+            f"&data mode=ascii{counts} &end\n")
+  source.write_bytes(compress((header + page).encode()))
+  assert stream(source, "-column=x") == ["42"]
+  damaged = compress((header + page + partial).encode())
+  source.write_bytes(damaged)
+  result = run("sddscheck", source, "-failOnError", check=False)
+  assert result.stdout.strip() == "corrupted" and result.returncode == 1
+  outputs = [tmp_path / "converted.sdds"] if suffix else []
+  result = run("sddsconvert", source, *outputs, "-binary", "-noWarnings", check=False)
+  assert result.returncode == 1
+  assert source.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+def test_missing_additional_header_line(tmp_path, suffix, compress):
+  source = tmp_path / f"input.sdds{suffix}"
+  header = (b"SDDS1\n&column name=x, type=long &end\n"
+            b"&data mode=ascii, additional_header_lines=2 &end\nfirst line\n")
+  source.write_bytes(compress(header))
+  assert run("sddscheck", source, "-failOnError", check=False).returncode == 1
+  source.write_bytes(compress(header + b"second line\n1\n42\n"))
+  assert stream(source, "-column=x") == ["42"]
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+@pytest.mark.parametrize("ending", [b"", b"\r\n", b"\n"])
+def test_ascii_last_parameter(tmp_path, suffix, compress, ending):
+  source = tmp_path / f"input.sdds{suffix}"
+  source.write_bytes(compress(b"SDDS1\n&parameter name=p, type=long &end\n"
+                              b"&data mode=ascii &end\n42" + ending))
+  assert stream(source, "-parameter=p") == ["42"]
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS[1:])
+@pytest.mark.parametrize("mode", ["ascii", "binary"])
+def test_incomplete_compressed_stream(tmp_path, suffix, compress, mode):
+  source = tmp_path / f"input.sdds{suffix}"
+  header = f"SDDS6\n&column name=x, type=long &end\n&data mode={mode}, endian=little &end\n"
+  page = b"1\n42\n" if mode == "ascii" else struct.pack("<ii", 1, 42)
+  data = compress(header.encode() + page)
+  source.write_bytes(data)
+  assert stream(source, "-column=x") == ["42"]
+  source.write_bytes(data[:-4])
+  assert run("sddscheck", source, "-failOnError", check=False).returncode == 1
+
+
+@pytest.mark.parametrize("tool,options", [
+  ("sddsconvert", ["-binary"]),
+  ("sddscombine", ["-overWrite"]),
+  ("sddscombine", ["-append"]),
+])
+def test_output_cannot_alias_input(tmp_path, tool, options):
+  source = tmp_path / "input.sdds"
+  run("sddsmakedataset", source, "-column=x,type=long", "-data=1,2", "-ascii")
+  before = source.read_bytes()
+  alternate = tmp_path.as_posix() + "/./input.sdds"
+  result = run(tool, source, alternate, *options, check=False)
+  assert result.returncode == 1
+  assert source.read_bytes() == before
+
+
+def test_repeated_in_place_backup_with_spaces(tmp_path):
+  source = tmp_path / "data with spaces.sdds"
+  run("sddsmakedataset", source, "-column=x,type=long", "-data=1,2", "-ascii")
+  for option in ["-binary", "-ascii"]:
+    before = source.read_bytes()
+    run("sddsconvert", source, option)
+    assert Path(str(source) + "~").read_bytes() == before
+    assert stream(source, "-column=x") == ["1", "2"]
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows MoveFileEx rejects a directory at the backup path")
+def test_failed_backup_preserves_original(tmp_path):
+  source = tmp_path / "values.sdds"
+  run("sddsmakedataset", source, "-column=x,type=long", "-data=1,2")
+  before = source.read_bytes()
+  Path(str(source) + "~").mkdir()
+  assert run("sddsconvert", source, "-ascii", check=False).returncode != 0
+  assert source.read_bytes() == before
+
+
+@pytest.mark.skipif(not (IS_WINDOWS or IS_DARWIN_ARM64), reason="requires 64-bit native long doubles")
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+def test_read_extended_precision_vectors(tmp_path, monkeypatch, suffix, compress, endian, order):
+  """An x87 array and column span multiple buffer fills at unaligned offsets."""
+  monkeypatch.delenv("SDDS_LONGDOUBLE_64BITS", raising=False)
+  source = tmp_path / f"extended.sdds{suffix}"
+  header = ("SDDS4\n&array name=a, type=longdouble &end\n"
+            "&column name=x, type=longdouble &end\n"
+            f"&data mode=binary, endian={endian}, column_major_order=1 &end\n").encode()
+
+  def extended(mantissa, exponent):
+    raw = struct.pack("<QHxx", mantissa, exponent)
+    return (raw if endian == "little" else raw[::-1]) + bytes(4)
+
+  values = [extended(1 << 63, 0x3fff), extended(3 << 62, 0xc000), extended(5 << 61, 0x4000)]
+  count = 17001
+  source.write_bytes(compress(header + struct.pack(order + "ii", count, len(values))
+                              + b"".join(values) + b"".join(values) * (count // 3)))
+  expected = [1.0, -3.0, 2.5]
+  assert list(map(float, stream(source, "-array=a"))) == expected
+  assert list(map(float, stream(source, "-column=x"))) == expected * (count // 3)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="native Windows path separators")
+def test_windows_positional_filenames(tmp_path, monkeypatch):
+  monkeypatch.chdir(tmp_path)
+  Path("test").mkdir()
+  source = Path("test") / "new.sdds"
+  run("sddsmakedataset", source, "-column=x,type=long", "-data=3,4")
+  assert source.exists()
+  assert stream(source, "-column=x") == ["3", "4"]
+
+
+@pytest.mark.parametrize("kind,keys", [
+  ("long", ("11", "12")), ("string", ("one", "two")),
+  ("long64", ("-9223372036854775808", "9223372036854775807")),
+])
+@pytest.mark.parametrize("ascii_mode", [True, False])
+def test_append_merge_group_boundaries(tmp_path, kind, keys, ascii_mode):
+  dest, same, other = [tmp_path / name for name in ("dest.sdds", "same.sdds", "other.sdds")]
+  for path, key, value in [(dest, keys[0], 1), (same, keys[0], 2), (other, keys[1], 3)]:
+    run("sddsmakedataset", path, f"-parameter=key,type={kind}", f"-data={key}",
+        "-column=x,type=long", f"-data={value}", *(["-ascii"] if ascii_mode else []))
+  run("sddscombine", dest, other, other, same, "-append", "-merge=key")
+  assert stream(dest, "-parameter=key", "-noquotes") == [keys[0], keys[1], keys[0]]
+  assert stream(dest, "-column=x", "-page=2") == ["3", "3"]
+
+
+def test_merge_long_double_keys(tmp_path):
+  files = [tmp_path / f"page{i}.sdds" for i in range(3)]
+  for i, key in enumerate(["1.5", "1.5", "-0.25"]):
+    run("sddsmakedataset", files[i], "-parameter=key,type=longdouble", f"-data={key}",
+        "-column=x,type=long", f"-data={i}", "-ascii")
+  output = tmp_path / "out.sdds"
+  run("sddscombine", *files, output, "-merge=key")
+  assert stream(output, "-column=x", "-page=1") == ["0", "1"]
+  assert stream(output, "-column=x", "-page=2") == ["2"]
+
+
+@pytest.mark.parametrize("kind,fixed,other", [("long", "11", "12"), ("string", "one", "two")])
+@pytest.mark.parametrize("tool", ["sddscombine", "sddsmakedataset"])
+@pytest.mark.parametrize("merge", [False, True])
+def test_append_rejects_conflicting_fixed_value(tmp_path, kind, fixed, other, tool, merge):
+  dest = tmp_path / "dest.sdds"
+  dest.write_bytes((f"SDDS1\n&parameter name=key, type={kind}, fixed_value={fixed} &end\n"
+                    f"&column name=x, type=long &end\n&data mode=ascii &end\n{1:20d}\n42\n").encode())
+  for key in [other, fixed]:
+    before = dest.read_bytes()
+    fields = [f"-parameter=key,type={kind}", f"-data={key}", "-column=x,type=long", "-data=43"]
+    if tool == "sddscombine":
+      source = tmp_path / "source.sdds"
+      run("sddsmakedataset", source, *fields)
+      args = [source, "-append"] + (["-merge=key"] if merge else [])
+    else:
+      args = ["-append=merge" if merge else "-append", *fields]
+    result = run(tool, dest, *args, check=False)
+    if key != fixed:
+      assert result.returncode == 1 and "fixed" in result.stderr
+      assert dest.read_bytes() == before
+    else:
+      assert result.returncode == 0, result.stderr
+      assert stream(dest, "-column=x") == ["42", "43"]
+
+
+@pytest.mark.parametrize("kind", ["column", "parameter", "array"])
+def test_append_rejects_duplicate_names(tmp_path, kind):
+  dest = tmp_path / "dest.sdds"
+  fields = ["-column=x,type=long", "-data=42"] if kind != "column" else []
+  first = [f"-{kind}=a,type=long", "-data=1"]
+  run("sddsmakedataset", dest, *fields, *first, f"-{kind}=b,type=long", "-data=2")
+  before = dest.read_bytes()
+  result = run("sddsmakedataset", dest, "-append", *fields, *first, *first, check=False)
+  assert result.returncode == 1
+  assert dest.read_bytes() == before
 
 
 @pytest.mark.parametrize("suffix", ["", ".gz", ".xz"])

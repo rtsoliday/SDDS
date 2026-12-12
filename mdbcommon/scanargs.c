@@ -72,7 +72,12 @@ int scanargs(SCANNED_ARG **scanned, int argc, char **argv) {
     if ((long)strlen(argv[i]) > argLimit - 1)
       arg = trealloc(arg, sizeof(*arg) * (argLimit = 2 * strlen(argv[i])));
     strcpy(arg, argv[i]);
-    interpret_escapes(arg);
+#if defined(_WIN32)
+    /* A positional path can contain literal separators before n, t or digits.
+     * Option values still use the toolkit's escape syntax. */
+    if (arg[0] == '-')
+#endif
+      interpret_escapes(arg);
     if (arg[0] == '-') {
       /* it's an option or switch: "-key[=item1[,item2]...]".  / may be subsituted
 	   * for -, and : or , may be substituted for = */
@@ -419,6 +424,10 @@ void processFilenames(char *programName, char **input, char **output, unsigned l
   if (!*output && pipeFlags & DEFAULT_STDOUT)
     pipeFlags |= USE_STDOUT;
 
+  if (*input && *output && strcmp(*input, *output) != 0 && sameExistingFile(*input, *output)) {
+    fprintf(stderr, "error: different input and output paths refer to the same file (%s)\n", programName);
+    exit(1);
+  }
   if ((*input && *output && strcmp(*input, *output) == 0) || (!*output && !(pipeFlags & USE_STDOUT))) {
     if (!*input) {
       fprintf(stderr, "error: no output filename---give output filename or -pipe=output (%s)\n", programName);

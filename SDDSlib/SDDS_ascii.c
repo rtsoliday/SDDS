@@ -959,113 +959,63 @@ int32_t SDDS_GZipWriteAsciiRow(SDDS_DATASET *SDDS_dataset, int64_t row, gzFile g
  *       according to their data type.
  */
 int32_t SDDS_ReadAsciiParameters(SDDS_DATASET *SDDS_dataset) {
-  int32_t i, first_read;
-  SDDS_LAYOUT *layout;
-#if defined(zLib)
-  gzFile gzfp;
-#endif
-  FILE *fp;
-  struct lzmafile *lzmafp;
+  SDDS_LAYOUT *layout = &SDDS_dataset->layout;
+  int32_t i, first_read = 1;
   char *bigBuffer = NULL;
-  int32_t bigBufferSize = 0;
+  int32_t bigBufferSize = INITIAL_BIG_BUFFER_SIZE;
 
-  layout = &SDDS_dataset->layout;
-  first_read = 1;
-  if (layout->n_parameters > 0) {
-    if (!(bigBuffer = SDDS_Malloc(sizeof(*bigBuffer) * (bigBufferSize = INITIAL_BIG_BUFFER_SIZE)))) {
-      SDDS_SetError("Unable to read parameters--buffer allocation failure (SDDS_ReadAsciiParameters)");
-      return (0);
-    }
+  if (layout->n_parameters && !(bigBuffer = SDDS_Malloc(bigBufferSize))) {
+    SDDS_SetError("Unable to read parameters--buffer allocation failure (SDDS_ReadAsciiParameters)");
+    return 0;
   }
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = layout->gzfp;
-    for (i = 0; i < layout->n_parameters; i++) {
-      if (layout->parameter_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-        continue;
-      bigBuffer[0] = 0;
-      if (!layout->parameter_definition[i].fixed_value) {
-        if (!fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!')) {
-          if (first_read) {
-            if (bigBuffer)
-              free(bigBuffer);
-            return (-1);
-          }
-          SDDS_SetError("Unable to read parameters--data ends prematurely (SDDS_ReadAsciiParameters)");
-          return (0);
-        }
-        first_read = 0;
-        bigBuffer[strlen(bigBuffer) - 1] = 0;
-      } else
-        bigBuffer[0] = 0;
-      if (!(layout->parameter_definition[i].fixed_value ? SDDS_ScanFixedValue(layout->parameter_definition[i].fixed_value, layout->parameter_definition[i].type, SDDS_dataset->parameter[i]) : SDDS_ScanData(bigBuffer, layout->parameter_definition[i].type, 0, SDDS_dataset->parameter[i], 0, 1))) {
-        SDDS_SetError("Unable to read page--parameter scanning error (SDDS_ReadAsciiParameters)");
-        return (0);
-      }
-    }
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = layout->lzmafp;
-      for (i = 0; i < layout->n_parameters; i++) {
-        if (layout->parameter_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        bigBuffer[0] = 0;
-        if (!layout->parameter_definition[i].fixed_value) {
-          if (!fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!')) {
-            if (first_read) {
-              if (bigBuffer)
-                free(bigBuffer);
-              return (-1);
-            }
-            SDDS_SetError("Unable to read parameters--data ends prematurely (SDDS_ReadAsciiParameters)");
-            return (0);
-          }
-          first_read = 0;
-          bigBuffer[strlen(bigBuffer) - 1] = 0;
-        } else
-          bigBuffer[0] = 0;
-        if (!(layout->parameter_definition[i].fixed_value ? SDDS_ScanFixedValue(layout->parameter_definition[i].fixed_value, layout->parameter_definition[i].type, SDDS_dataset->parameter[i]) : SDDS_ScanData(bigBuffer, layout->parameter_definition[i].type, 0, SDDS_dataset->parameter[i], 0, 1))) {
-          SDDS_SetError("Unable to read page--parameter scanning error (SDDS_ReadAsciiParameters)");
-          return (0);
-        }
-      }
+  for (i = 0; i < layout->n_parameters; i++) {
+    PARAMETER_DEFINITION *definition = layout->parameter_definition + i;
+    int32_t scanned;
+    if (definition->definition_mode & SDDS_WRITEONLY_DEFINITION)
+      continue;
+    if (definition->fixed_value) {
+      scanned = SDDS_ScanFixedValue(definition->fixed_value, definition->type, SDDS_dataset->parameter[i]);
     } else {
-      fp = layout->fp;
-      for (i = 0; i < layout->n_parameters; i++) {
-        if (layout->parameter_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        bigBuffer[0] = 0;
-        if (!layout->parameter_definition[i].fixed_value) {
-          if (!fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!')) {
-            if (first_read) {
-              if (bigBuffer)
-                free(bigBuffer);
-              return (-1);
-            }
-            SDDS_SetError("Unable to read parameters--data ends prematurely (SDDS_ReadAsciiParameters)");
-            return (0);
-          }
-          first_read = 0;
-          bigBuffer[strlen(bigBuffer) - 1] = 0;
-        } else
-          bigBuffer[0] = 0;
-        if (!(layout->parameter_definition[i].fixed_value ? SDDS_ScanFixedValue(layout->parameter_definition[i].fixed_value, layout->parameter_definition[i].type, SDDS_dataset->parameter[i]) : SDDS_ScanData(bigBuffer, layout->parameter_definition[i].type, 0, SDDS_dataset->parameter[i], 0, 1))) {
-          SDDS_SetError("Unable to read page--parameter scanning error (SDDS_ReadAsciiParameters)");
-          return (0);
-        }
-      }
-    }
+      char *line;
+      size_t length;
 #if defined(zLib)
-  }
+      if (layout->gzipFile)
+        line = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->gzfp, '!');
+      else
 #endif
-  if (bigBuffer)
-    free(bigBuffer);
-  for (i = 0; i < layout->n_parameters; i++)
-    if (layout->parameter_definition[i].type == SDDS_ENUM &&
-        !(layout->parameter_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION) &&
-        !SDDS_ValidateEnumData(layout->parameter_definition[i].enum_definition, SDDS_dataset->parameter[i], 1)) return 0;
-  return (1);
+      if (layout->lzmaFile)
+        line = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->lzmafp, '!');
+      else
+        line = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->fp, '!');
+      if (!line) {
+        free(bigBuffer);
+        if (first_read)
+          return -1;
+        SDDS_SetError("Unable to read parameters--data ends prematurely (SDDS_ReadAsciiParameters)");
+        return 0;
+      }
+      first_read = 0;
+      length = strlen(line);
+      if (length && line[length - 1] == '\n') {
+        line[--length] = 0;
+        if (length && line[length - 1] == '\r')
+          line[length - 1] = 0;
+      }
+      scanned = SDDS_ScanData(line, definition->type, 0, SDDS_dataset->parameter[i], 0, 1);
+    }
+    if (!scanned) {
+      free(bigBuffer);
+      SDDS_SetError("Unable to read page--parameter scanning error (SDDS_ReadAsciiParameters)");
+      return 0;
+    }
+    if (definition->type == SDDS_ENUM &&
+        !SDDS_ValidateEnumData(definition->enum_definition, SDDS_dataset->parameter[i], 1)) {
+      free(bigBuffer);
+      return 0;
+    }
+  }
+  free(bigBuffer);
+  return 1;
 }
 
 /**
@@ -1120,34 +1070,24 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
     }
   }
   for (i = 0; i < layout->n_arrays; i++) {
+    char *line;
 #if defined(zLib)
-    if (SDDS_dataset->layout.gzipFile) {
-      if (!fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-        if (i == 0)
-          return (-1);
-        SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-        return (0);
-      }
-    } else {
+    if (layout->gzipFile)
+      line = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!');
+    else
 #endif
-      if (SDDS_dataset->layout.lzmaFile) {
-        if (!fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-          if (i == 0)
-            return (-1);
-          SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-          return (0);
-        }
-      } else {
-        if (!fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-          if (i == 0)
-            return (-1);
-          SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-          return (0);
-        }
-      }
-#if defined(zLib)
+    if (layout->lzmaFile)
+      line = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!');
+    else
+      line = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!');
+    if (!line || SDDS_StringIsBlank(line)) {
+      free(bigBuffer);
+      free(buffer);
+      if (!i && !line)
+        return -1;
+      SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
+      return 0;
     }
-#endif
     if (!(array = SDDS_dataset->array + i)) {
       SDDS_SetError("Unable to read array--pointer to structure storage area is NULL (SDDS_ReadAsciiArrays)");
       return (0);
@@ -1303,6 +1243,28 @@ static void freeAsciiPageBuffers(char **bigBuffer, void ***statData, int64_t col
   }
 }
 
+/** @brief Distinguish clean end of input from a read or decompression failure. */
+static int asciiStreamAtEnd(SDDS_LAYOUT *layout) {
+#if defined(zLib)
+  if (layout->gzipFile) {
+    int status;
+    gzerror(layout->gzfp, &status);
+    return gzeof(layout->gzfp) && status == Z_OK;
+  }
+#endif
+  if (layout->lzmaFile)
+    return lzma_eof(layout->lzmafp);
+  return feof(layout->fp) && !ferror(layout->fp);
+}
+
+/** @brief Report EOF only between complete pages. */
+static int32_t asciiEndOfInput(SDDS_DATASET *dataset) {
+  if (asciiStreamAtEnd(&dataset->layout))
+    return dataset->page_number = -1;
+  SDDS_SetError("Unable to read ASCII input stream (SDDS_ReadAsciiPage)");
+  return 0;
+}
+
 /**
  * @brief Reads a detailed page of data from an ASCII file into an SDDS dataset with optional sparsity and statistics.
  *
@@ -1334,6 +1296,7 @@ static void freeAsciiPageBuffers(char **bigBuffer, void ***statData, int64_t col
 int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset, int64_t last_rows, int32_t sparse_statistics) {
   SDDS_LAYOUT *layout;
   int32_t no_row_counts, end_of_data, retval, lineCount;
+  int pageDataRead = 0;
   int64_t n_rows, i, j, k, rows_to_store;
   /*  int32_t page_number; */
   char s[SDDS_MAXLINE];
@@ -1370,56 +1333,29 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
   }
 #endif
   if (SDDS_dataset->page_number == -1)
-    /* end of file already hit */
     return -1;
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    if (gzeof(gzfp) && SDDS_dataset->page_number > 0)
-      /* end of file and not first page about to be read */
-      return SDDS_dataset->page_number = -1;
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      if (lzma_eof(lzmafp) && SDDS_dataset->page_number > 0)
-        /* end of file and not first page about to be read */
-        return SDDS_dataset->page_number = -1;
-    } else {
-      if (feof(fp) && SDDS_dataset->page_number > 0)
-        /* end of file and not first page about to be read */
-        return SDDS_dataset->page_number = -1;
-    }
-#if defined(zLib)
-  }
-#endif
   if (!SDDS_AsciiDataExpected(SDDS_dataset) && SDDS_dataset->page_number != 0)
     /* if no columns or arrays and only fixed value parameters, then only one "page" allowed */
     return (SDDS_dataset->page_number = -1);
 
+  if (SDDS_dataset->page_number == 0) {
+    for (i = 0; i < SDDS_dataset->layout.data_mode.additional_header_lines; i++) {
+      char *line;
 #if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    if (SDDS_dataset->page_number == 0)
-      for (i = 0; i < SDDS_dataset->layout.data_mode.additional_header_lines; i++) {
-        if (!fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!'))
-          return (SDDS_dataset->page_number = -1); /* indicates end of data */
+      if (gzfp)
+        line = fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!');
+      else
+#endif
+      if (lzmafp)
+        line = fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!');
+      else
+        line = fgetsSkipComments(SDDS_dataset, s, SDDS_MAXLINE, fp, '!');
+      if (!line) {
+        SDDS_SetError("Missing additional header line (SDDS_ReadAsciiPage)");
+        return 0;
       }
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      if (SDDS_dataset->page_number == 0)
-        for (i = 0; i < SDDS_dataset->layout.data_mode.additional_header_lines; i++) {
-          if (!fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!'))
-            return (SDDS_dataset->page_number = -1); /* indicates end of data */
-        }
-    } else {
-      if (SDDS_dataset->page_number == 0)
-        for (i = 0; i < SDDS_dataset->layout.data_mode.additional_header_lines; i++) {
-          if (!fgetsSkipComments(SDDS_dataset, s, SDDS_MAXLINE, fp, '!'))
-            return (SDDS_dataset->page_number = -1); /* indicates end of data */
-        }
     }
-#if defined(zLib)
   }
-#endif
 
   /* the next call increments the page number */
   if (!SDDS_StartPage(SDDS_dataset, 0)) {
@@ -1431,16 +1367,27 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 
   if ((retval = SDDS_ReadAsciiParameters(SDDS_dataset)) < 1) {
     if (retval)
-      return (SDDS_dataset->page_number = retval);
+      return asciiEndOfInput(SDDS_dataset);
     SDDS_SetError("Unable to read page--couldn't read parameters (SDDS_ReadAsciiPage)");
     return (0);
   }
+  /* Fixed parameters consume no bytes and do not start another page. */
+  for (i = 0; i < layout->n_parameters; i++) {
+    if (!layout->parameter_definition[i].fixed_value &&
+        !(layout->parameter_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)) {
+      pageDataRead = 1;
+      break;
+    }
+  }
   if ((retval = SDDS_ReadAsciiArrays(SDDS_dataset)) < 1) {
-    if (retval)
-      return (SDDS_dataset->page_number = retval);
+    if (retval && !pageDataRead)
+      return asciiEndOfInput(SDDS_dataset);
     SDDS_SetError("Unable to read page--couldn't read arrays (SDDS_ReadAsciiPage)");
     return (0);
   }
+
+  if (layout->n_arrays)
+    pageDataRead = 1;
 
   if (last_rows < 0)
     last_rows = 0;
@@ -1459,35 +1406,27 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     n_rows = 0;
     no_row_counts = 0;
     if (!SDDS_dataset->layout.data_mode.no_row_counts) {
-      /* read the number of rows */
+      char *line;
 #if defined(zLib)
-      if (SDDS_dataset->layout.gzipFile) {
-        if (!fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!')) {
-          if (bigBuffer)
-            free(bigBuffer);
-          return (SDDS_dataset->page_number = -1); /* indicates end of data */
-        }
-      } else {
+      if (layout->gzipFile)
+        line = fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!');
+      else
 #endif
-        if (SDDS_dataset->layout.lzmaFile) {
-          if (!fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!')) {
-            if (bigBuffer)
-              free(bigBuffer);
-            return (SDDS_dataset->page_number = -1); /* indicates end of data */
-          }
-        } else {
-          do {
-            SDDS_dataset->rowcount_offset = ftell(fp);
-            if (!fgets(s, SDDS_MAXLINE, fp)) {
-              if (bigBuffer)
-                free(bigBuffer);
-              return (SDDS_dataset->page_number = -1); /* indicates end of data */
-            }
-          } while (s[0] == '!');
-        }
-#if defined(zLib)
+      if (layout->lzmaFile)
+        line = fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!');
+      else {
+        do {
+          SDDS_dataset->rowcount_offset = ftell(fp);
+          line = fgets(s, SDDS_MAXLINE, fp);
+        } while (line && s[0] == '!');
       }
-#endif
+      if (!line) {
+        free(bigBuffer);
+        if (!pageDataRead)
+          return asciiEndOfInput(SDDS_dataset);
+        SDDS_SetError("Unable to read page--missing row count after parameters or arrays (SDDS_ReadAsciiPage)");
+        return 0;
+      }
       if (sscanf(s, "%" SCNd64, &n_rows) != 1 || n_rows < 0) {
         free(bigBuffer);
         SDDS_SetError("Unable to read page--file has no (valid) number-of-rows entry (SDDS_ReadAsciiPage)");
@@ -1567,8 +1506,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
           if (SDDS_dataset->layout.gzipFile) {
             if (!(dataRead = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
               SDDS_dataset->n_rows = j;
-              if (no_row_counts) {
-                /* legitmate end of data set */
+              if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
                 end_of_data = 1;
                 break;
               }
@@ -1589,8 +1527,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
             if (SDDS_dataset->layout.lzmaFile) {
               if (!(dataRead = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
                 SDDS_dataset->n_rows = j;
-                if (no_row_counts) {
-                  /* legitmate end of data set */
+                if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
                   end_of_data = 1;
                   break;
                 }
@@ -1609,8 +1546,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
             } else {
               if (!(dataRead = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
                 SDDS_dataset->n_rows = j;
-                if (no_row_counts) {
-                  /* legitmate end of data set */
+                if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
                   end_of_data = 1;
                   break;
                 }
@@ -1759,10 +1695,8 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       free(statData);
     }
 
-    if (end_of_data && !(SDDS_dataset->page_number == 1) && j == 0 && !dataRead) {
-      /* For end of data in no_row_counts=1 mode for any page other than the first,
-       * an end-of-file is not a valid way to end an empty page (only an incomplete line is)
-       */
+    if (end_of_data && SDDS_dataset->page_number != 1 && !pageDataRead && k == 0 && !dataRead) {
+      /* EOF between pages with no row counts. Sparsing may have discarded all stored rows. */
       if (bigBuffer)
         free(bigBuffer);
       return SDDS_dataset->page_number = -1;
