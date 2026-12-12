@@ -698,6 +698,11 @@ int main(int argc, char **argv) {
 
   if (retval == 0) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDSold);
+    if (!SDDS_Terminate(&SDDSnew))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    if (tmpfile_used)
+      remove(output);
     return EXIT_FAILURE;
   }
 

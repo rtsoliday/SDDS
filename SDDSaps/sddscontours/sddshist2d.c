@@ -455,8 +455,13 @@ int main(int argc, char **argv)
       threads = 1;
     n_pages++;
   }
-  if (tablecount == 0)
-    SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors|SDDS_VERBOSE_PrintErrors);
+  if (tablecount == 0) {
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    SDDS_Terminate(&SDDS_in);
+    if (!SDDS_Terminate(&SDDS_out))
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    return EXIT_FAILURE;
+  }
   if (!SDDS_Terminate(&SDDS_in))
     SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors|SDDS_VERBOSE_PrintErrors);
   if (copyParameters)

@@ -2827,7 +2827,7 @@ static QString joinSubtitle(const QStringList &parts) {
 
 /** Pick an installed monospace font, falling back to the platform fixed font. */
 static QFont preferredTableFont() {
-#if defined(Q_OS_MAC)
+#if defined(Q_OS_MACOS)
   // macOS text is drawn at 72 points per inch, so match its larger UI font.
   const qreal pointSize = 12;
 #else

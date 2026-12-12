@@ -44,6 +44,32 @@
  * version (SDDS6 only when an enum is defined, otherwise the minimum legacy version). */
 #define SDDS_INITIAL_OUTPUT_VERSION 5
 
+#if defined(zLib)
+/**
+ * @brief Give zlib its own descriptor. The dataset retains the locked FILE
+ * until gzclose has written the trailer, then closes it in SDDS_Terminate.
+ */
+gzFile SDDS_GZipOpenStream(FILE *fp, const char *mode) {
+#  if defined(_WIN32)
+  int descriptor = _dup(_fileno(fp));
+#  else
+  int descriptor = dup(fileno(fp));
+#  endif
+  gzFile stream;
+  if (descriptor < 0)
+    return NULL;
+  stream = gzdopen(descriptor, mode);
+  if (!stream) {
+#  if defined(_WIN32)
+    _close(descriptor);
+#  else
+    close(descriptor);
+#  endif
+  }
+  return stream;
+}
+#endif
+
 /* Allows "temporarily" closing a file.  Use SDDS_ReconnectFile() to open it
  * again in the same position.  Updates the present page and flushes the
  * table.
@@ -141,7 +167,7 @@ int32_t SDDS_ReconnectFile(SDDS_DATASET *SDDS_dataset) {
   }
   if (!(SDDS_dataset->layout.fp = fopen(SDDS_dataset->layout.filename, FOPEN_READ_AND_WRITE_MODE))) {
     char s[1024];
-    sprintf(s, "Unable to open file %s (SDDS_ReconnectFile)", SDDS_dataset->layout.filename);
+    snprintf(s, sizeof(s), "Unable to open file %s (SDDS_ReconnectFile)", SDDS_dataset->layout.filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -246,7 +272,7 @@ int32_t SDDS_ReconnectInputFile(SDDS_DATASET *SDDS_dataset, long position) {
   }
   if (!(SDDS_dataset->layout.fp = fopen(SDDS_dataset->layout.filename, FOPEN_READ_MODE))) {
     char s[1024];
-    sprintf(s, "Unable to open file %s (SDDS_ReconnectInputFile)", SDDS_dataset->layout.filename);
+    snprintf(s, sizeof(s), "Unable to open file %s (SDDS_ReconnectInputFile)", SDDS_dataset->layout.filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -298,7 +324,7 @@ int32_t SDDS_InitializeAppend(SDDS_DATASET *SDDS_dataset, const char *filename) 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_InitializeAppend"))
     return 0;
   if (!SDDS_ZeroMemory((void *)SDDS_dataset, sizeof(SDDS_DATASET))) {
-    sprintf(s, "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeAppend)", filename);
+    snprintf(s, sizeof(s), "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeAppend)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -307,11 +333,11 @@ int32_t SDDS_InitializeAppend(SDDS_DATASET *SDDS_dataset, const char *filename) 
   if (!filename)
     SDDS_dataset->layout.filename = NULL;
   else if (!SDDS_CopyString(&SDDS_dataset->layout.filename, filename)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeAppend)", filename);
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeAppend)", filename);
     SDDS_SetError(s);
     return 0;
   } else if ((extension = strrchr(filename, '.')) && ((strcmp(extension, ".gz") == 0) || (strcmp(extension, ".lzma") == 0) || (strcmp(extension, ".xz") == 0))) {
-    sprintf(s, "Cannot append to a compressed file %s (SDDS_InitializeAppend)", filename);
+    snprintf(s, sizeof(s), "Cannot append to a compressed file %s (SDDS_InitializeAppend)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -320,7 +346,7 @@ int32_t SDDS_InitializeAppend(SDDS_DATASET *SDDS_dataset, const char *filename) 
   if (!filename) {
 #if defined(_WIN32)
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
-      sprintf(s, "unable to set stdin to binary mode");
+      snprintf(s, sizeof(s), "unable to set stdin to binary mode");
       SDDS_SetError(s);
       return 0;
     }
@@ -328,12 +354,12 @@ int32_t SDDS_InitializeAppend(SDDS_DATASET *SDDS_dataset, const char *filename) 
     SDDS_dataset->layout.fp = stdin;
   } else {
     if (SDDS_FileIsLocked(filename)) {
-      sprintf(s, "unable to open file %s for appending--file is locked (SDDS_InitializeAppend)", filename);
+      snprintf(s, sizeof(s), "unable to open file %s for appending--file is locked (SDDS_InitializeAppend)", filename);
       SDDS_SetError(s);
       return 0;
     }
     if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_READ_AND_WRITE_MODE))) {
-      sprintf(s, "Unable to open file %s for appending (SDDS_InitializeAppend)", filename);
+      snprintf(s, sizeof(s), "Unable to open file %s for appending (SDDS_InitializeAppend)", filename);
       SDDS_SetError(s);
       return 0;
     }
@@ -411,7 +437,7 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_InitializeAppendToPage"))
     return 0;
   if (!SDDS_ZeroMemory((void *)SDDS_dataset, sizeof(SDDS_DATASET))) {
-    sprintf(s, "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeAppendToPage)", filename);
+    snprintf(s, sizeof(s), "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeAppendToPage)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -420,11 +446,11 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   if (!filename)
     SDDS_dataset->layout.filename = NULL;
   else if (!SDDS_CopyString(&SDDS_dataset->layout.filename, filename)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeAppendToPage)", filename);
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeAppendToPage)", filename);
     SDDS_SetError(s);
     return 0;
   } else if ((extension = strrchr(filename, '.')) && ((strcmp(extension, ".gz") == 0) || (strcmp(extension, ".lzma") == 0) || (strcmp(extension, ".xz") == 0))) {
-    sprintf(s, "Cannot append to a compressed file %s (SDDS_InitializeAppendToPage)", filename);
+    snprintf(s, sizeof(s), "Cannot append to a compressed file %s (SDDS_InitializeAppendToPage)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -432,7 +458,7 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   if (!filename) {
 #if defined(_WIN32)
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
-      sprintf(s, "unable to set stdin to binary mode");
+      snprintf(s, sizeof(s), "unable to set stdin to binary mode");
       SDDS_SetError(s);
       return 0;
     }
@@ -440,12 +466,12 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
     SDDS_dataset->layout.fp = stdin;
   } else {
     if (SDDS_FileIsLocked(filename)) {
-      sprintf(s, "unable to open file %s for appending--file is locked (SDDS_InitializeAppendToPage)", filename);
+      snprintf(s, sizeof(s), "unable to open file %s for appending--file is locked (SDDS_InitializeAppendToPage)", filename);
       SDDS_SetError(s);
       return 0;
     }
     if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_READ_AND_WRITE_MODE))) {
-      sprintf(s, "Unable to open file %s for appending (SDDS_InitializeAppendToPage)", filename);
+      snprintf(s, sizeof(s), "Unable to open file %s for appending (SDDS_InitializeAppendToPage)", filename);
       SDDS_SetError(s);
       return 0;
     }
@@ -638,7 +664,7 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_InitializeOutput"))
     return 0;
   if (!SDDS_ZeroMemory((void *)SDDS_dataset, sizeof(SDDS_DATASET))) {
-    sprintf(s, "Unable to initialize output for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeOutput)", filename);
+    snprintf(s, sizeof(s), "Unable to initialize output for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeOutput)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -647,7 +673,7 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
   if (!filename) {
 #if defined(_WIN32)
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) {
-      sprintf(s, "unable to set stdout to binary mode");
+      snprintf(s, sizeof(s), "unable to set stdout to binary mode");
       SDDS_SetError(s);
       return 0;
     }
@@ -655,7 +681,7 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
     SDDS_dataset->layout.fp = stdout;
   } else {
     if (SDDS_FileIsLocked(filename)) {
-      sprintf(s, "unable to open file %s for writing--file is locked (SDDS_InitializeOutput)", filename);
+      snprintf(s, sizeof(s), "unable to open file %s for writing--file is locked (SDDS_InitializeOutput)", filename);
       SDDS_SetError(s);
       return 0;
     }
@@ -663,14 +689,14 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
       SDDS_dataset->layout.lzmaFile = 1;
       data_mode = SDDS_BINARY; /* force binary mode for output lzma files. The reading of ascii lzma files is flaky because of the lzma_gets command, plus the output files will be much smaller */
       if (!(SDDS_dataset->layout.lzmafp = lzma_open(filename, FOPEN_WRITE_MODE))) {
-        sprintf(s, "Unable to open file %s for writing (SDDS_InitializeOutput)", filename);
+        snprintf(s, sizeof(s), "Unable to open file %s for writing (SDDS_InitializeOutput)", filename);
         SDDS_SetError(s);
         return 0;
       }
       SDDS_dataset->layout.fp = SDDS_dataset->layout.lzmafp->fp;
     } else {
       if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_WRITE_MODE))) {
-        sprintf(s, "Unable to open file %s for writing (SDDS_InitializeOutput)", filename);
+        snprintf(s, sizeof(s), "Unable to open file %s for writing (SDDS_InitializeOutput)", filename);
         SDDS_SetError(s);
         return 0;
       }
@@ -680,8 +706,10 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
 #if defined(zLib)
     if ((extension = strrchr(filename, '.')) && (strcmp(extension, ".gz") == 0)) {
       SDDS_dataset->layout.gzipFile = 1;
-      if ((SDDS_dataset->layout.gzfp = gzdopen(fileno(SDDS_dataset->layout.fp), FOPEN_WRITE_MODE)) == NULL) {
-        sprintf(s, "Unable to open compressed file %s for writing (SDDS_InitializeOutput)", filename);
+      if ((SDDS_dataset->layout.gzfp = SDDS_GZipOpenStream(SDDS_dataset->layout.fp, FOPEN_WRITE_MODE)) == NULL) {
+        fclose(SDDS_dataset->layout.fp);
+        SDDS_dataset->layout.fp = NULL;
+        snprintf(s, sizeof(s), "Unable to open compressed file %s for writing (SDDS_InitializeOutput)", filename);
         SDDS_SetError(s);
         return 0;
       }
@@ -693,7 +721,7 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
   if (!filename)
     SDDS_dataset->layout.filename = NULL;
   else if (!SDDS_CopyString(&SDDS_dataset->layout.filename, filename)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename);
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -707,12 +735,12 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
   }
 
   if (data_mode < 0 || data_mode > SDDS_NUM_DATA_MODES) {
-    sprintf(s, "Invalid data mode for file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Invalid data mode for file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }
   if (data_mode == SDDS_ASCII && lines_per_row <= 0) {
-    sprintf(s, "Invalid number of lines per row for file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Invalid number of lines per row for file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }
@@ -726,12 +754,12 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
   /*This is only temporary, soon the default will be column major order */
   SDDS_dataset->layout.data_mode.column_major = 0;
   if (description && !SDDS_CopyString(&SDDS_dataset->layout.description, description)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }
   if (contents && !SDDS_CopyString(&SDDS_dataset->layout.contents, contents)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }
@@ -805,7 +833,7 @@ int32_t SDDS_Parallel_InitializeOutput(SDDS_DATASET *SDDS_dataset, const char *d
   if (!filename)
     SDDS_dataset->layout.filename = NULL;
   else if (!SDDS_CopyString(&SDDS_dataset->layout.filename, filename)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename);
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename);
     SDDS_SetError(s);
     return 0;
   }
@@ -830,12 +858,12 @@ int32_t SDDS_Parallel_InitializeOutput(SDDS_DATASET *SDDS_dataset, const char *d
   /*This is only temporary, soon the default will be column major order */
   SDDS_dataset->layout.data_mode.column_major = 0;
   if (description && !SDDS_CopyString(&SDDS_dataset->layout.description, description)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }
   if (contents && !SDDS_CopyString(&SDDS_dataset->layout.contents, contents)) {
-    sprintf(s, "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file %s (SDDS_InitializeOutput)", filename ? filename : "stdout");
     SDDS_SetError(s);
     return 0;
   }

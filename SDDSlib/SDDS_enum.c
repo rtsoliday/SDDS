@@ -501,7 +501,7 @@ char *SDDS6_CreateNamelist(const char *command, const void *data, SDDS_FIELD_INF
   result = malloc(total);
   if (!result) goto done;
   out = result;
-  out += sprintf(out, "&%s ", command);
+  out += snprintf(out, total, "&%s ", command);
   for (i = 0; i < count; i++) if (pieces[i]) { size_t n = strlen(pieces[i]); memcpy(out, pieces[i], n); out += n; }
   strcpy(out, " &end\n");
 done:

@@ -2,12 +2,12 @@
   \item \textbf{description:} Extracts the profile from a multi-column SDDS image file.
   \item \textbf{examples:}
     \begin{verbatim}
-sddsimageprofiles image.input image.output -profileType=x -method=peak
+sddsimageprofiles image.input image.output -columnPrefix=I -profileType=x -method=peak
     \end{verbatim}
   \item \textbf{synopsis:}
     \begin{verbatim}
 sddsimageprofiles [Inputfile] [Outputfile] [-pipe[=in][,out]]
- [-columnPrefix=prefix]
+ -columnPrefix=prefix
  [-profileType=<x|y>]
  [-method=<centerLine|integrated|averaged|peak>]
  [-background=filename|auto[,halfwidth=value][,keepNegative]]
@@ -19,6 +19,8 @@ sddsimageprofiles [Inputfile] [Outputfile] [-pipe[=in][,out]]
     \emph{Inputfile} is the multi-column SDDS input image file.
 
     \emph{Outputfile} is a simple SDDS file containing x and y columns which can be plotted with \progref{sddsplot} to show the image profile.
+    A separate output file or output pipe receives the profile of the first image page.
+    In-place replacement requires exactly one complete image page and saves the original with a trailing \verb|~|.
   \item \textbf{switches:}
     \begin{itemize}
       \item {\tt -pipe[=in][,out]} --- The standard SDDS Toolkit pipe option.

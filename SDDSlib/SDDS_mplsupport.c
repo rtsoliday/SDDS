@@ -23,6 +23,7 @@
 
 #include "mdb.h"
 #include "SDDS.h"
+#include "SDDS_internal.h"
 #include "table.h"
 #include "match_string.h"
 
@@ -149,7 +150,7 @@ int32_t process_match_requests(MATCH_TERM **column_match, MATCH_TERM **parameter
       }
       break;
     default:
-      sprintf(s, "Unrecognized keyword for match-type: %s\nToken was: %s\nspecify column or parameter (process_match_request)", argument[0], t);
+      snprintf(s, sizeof(s), "Unrecognized keyword for match-type: %s\nToken was: %s\nspecify column or parameter (process_match_request)", argument[0], t);
       SDDS_SetError(s);
       return (0);
     }
@@ -442,15 +443,17 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
           delete_chars(sydef->symbol, " ");
 
         if (xdef->units && !SDDS_StringIsBlank(xdef->units))
-          sprintf(s, "%s (%s)", xdef->symbol ? xdef->symbol : xdef->name, xdef->units);
+          mpl_data->xlab = SDDS_AllocateFormattedString("%s (%s)", xdef->symbol ? xdef->symbol : xdef->name, xdef->units);
         else
-          sprintf(s, "%s", xdef->symbol ? xdef->symbol : xdef->name);
-        SDDS_CopyString(&mpl_data->xlab, s);
+          mpl_data->xlab = SDDS_AllocateFormattedString("%s", xdef->symbol ? xdef->symbol : xdef->name);
+        if (!mpl_data->xlab)
+          return 0;
         if (ydef->units && !SDDS_StringIsBlank(ydef->units))
-          sprintf(s, "%s (%s)", ydef->symbol ? ydef->symbol : ydef->name, ydef->units);
+          mpl_data->ylab = SDDS_AllocateFormattedString("%s (%s)", ydef->symbol ? ydef->symbol : ydef->name, ydef->units);
         else
-          sprintf(s, "%s", ydef->symbol ? ydef->symbol : ydef->name);
-        SDDS_CopyString(&mpl_data->ylab, s);
+          mpl_data->ylab = SDDS_AllocateFormattedString("%s", ydef->symbol ? ydef->symbol : ydef->name);
+        if (!mpl_data->ylab)
+          return 0;
         toplinedef = titledef = NULL;
         if ((toplinedef = SDDS_GetParameterDefinition(&SDDS_dataset, "mplTopline")) && (toplinedef->type != SDDS_STRING || !SDDS_GetParameter(&SDDS_dataset, toplinedef->name, &mpl_data->topline))) {
           SDDS_FreeParameterDefinition(toplinedef);
@@ -468,10 +471,11 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
         }
         if (!titledef) {
           if (!option_string)
-            sprintf(s, "%s vs %s", ydef->description ? ydef->description : (ydef->symbol ? ydef->symbol : yname), xdef->description ? xdef->description : (xdef->symbol ? xdef->symbol : xname));
+            mpl_data->title = SDDS_AllocateFormattedString("%s vs %s", ydef->description ? ydef->description : (ydef->symbol ? ydef->symbol : yname), xdef->description ? xdef->description : (xdef->symbol ? xdef->symbol : xname));
           else
-            sprintf(s, "%s vs %s : %s", ydef->description ? ydef->description : (ydef->symbol ? ydef->symbol : yname), xdef->description ? xdef->description : (xdef->symbol ? xdef->symbol : xname), option_string);
-          SDDS_CopyString(&mpl_data->title, s);
+            mpl_data->title = SDDS_AllocateFormattedString("%s vs %s : %s", ydef->description ? ydef->description : (ydef->symbol ? ydef->symbol : yname), xdef->description ? xdef->description : (xdef->symbol ? xdef->symbol : xname), option_string);
+          if (!mpl_data->title)
+            return 0;
         }
       } else {
         if (!((ypdef = SDDS_GetParameterDefinition(&SDDS_dataset, yname)) && SDDS_NUMERIC_TYPE(ypdef->type))) {
@@ -491,15 +495,17 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
         }
 
         if (xpdef->units && !SDDS_StringIsBlank(xpdef->units))
-          sprintf(s, "%s (%s)", xpdef->symbol ? delete_chars(xpdef->symbol, " ") : xpdef->name, xpdef->units);
+          mpl_data->xlab = SDDS_AllocateFormattedString("%s (%s)", xpdef->symbol ? delete_chars(xpdef->symbol, " ") : xpdef->name, xpdef->units);
         else
-          sprintf(s, "%s", xpdef->symbol ? delete_chars(xpdef->symbol, " ") : xpdef->name);
-        SDDS_CopyString(&mpl_data->xlab, s);
+          mpl_data->xlab = SDDS_AllocateFormattedString("%s", xpdef->symbol ? delete_chars(xpdef->symbol, " ") : xpdef->name);
+        if (!mpl_data->xlab)
+          return 0;
         if (ypdef->units && !SDDS_StringIsBlank(ypdef->units))
-          sprintf(s, "%s (%s)", ypdef->symbol ? delete_chars(ypdef->symbol, " ") : ypdef->name, ypdef->units);
+          mpl_data->ylab = SDDS_AllocateFormattedString("%s (%s)", ypdef->symbol ? delete_chars(ypdef->symbol, " ") : ypdef->name, ypdef->units);
         else
-          sprintf(s, "%s", ypdef->symbol ? delete_chars(ypdef->symbol, " ") : ypdef->name);
-        SDDS_CopyString(&mpl_data->ylab, s);
+          mpl_data->ylab = SDDS_AllocateFormattedString("%s", ypdef->symbol ? delete_chars(ypdef->symbol, " ") : ypdef->name);
+        if (!mpl_data->ylab)
+          return 0;
         toplinedef = titledef = NULL;
         if ((toplinedef = SDDS_GetParameterDefinition(&SDDS_dataset, "mplTopline")) && (toplinedef->type != SDDS_STRING || !SDDS_GetParameter(&SDDS_dataset, toplinedef->name, &mpl_data->topline))) {
           SDDS_FreeParameterDefinition(toplinedef);
@@ -517,10 +523,11 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
         }
         if (!titledef) {
           if (!option_string)
-            sprintf(s, "%s vs %s", ypdef->description ? ypdef->description : (ypdef->symbol ? ypdef->symbol : yname), xpdef->description ? xpdef->description : (xpdef->symbol ? xpdef->symbol : xname));
+            mpl_data->title = SDDS_AllocateFormattedString("%s vs %s", ypdef->description ? ypdef->description : (ypdef->symbol ? ypdef->symbol : yname), xpdef->description ? xpdef->description : (xpdef->symbol ? xpdef->symbol : xname));
           else
-            sprintf(s, "%s vs %s : %s", ypdef->description ? ypdef->description : (ypdef->symbol ? ypdef->symbol : yname), xpdef->description ? xpdef->description : (xpdef->symbol ? xpdef->symbol : xname), option_string);
-          SDDS_CopyString(&mpl_data->title, s);
+            mpl_data->title = SDDS_AllocateFormattedString("%s vs %s : %s", ypdef->description ? ypdef->description : (ypdef->symbol ? ypdef->symbol : yname), xpdef->description ? xpdef->description : (xpdef->symbol ? xpdef->symbol : xname), option_string);
+          if (!mpl_data->title)
+            return 0;
         }
       }
 
@@ -551,7 +558,7 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
         } else {
           char *pc;
           pc = SDDS_GetParameter(&SDDS_dataset, parameter_match[i].name, NULL);
-          sprintf(s, "%c", *pc);
+          snprintf(s, sizeof(s), "%c", *pc);
         }
         accept = SDDS_Logic(accept, wild_match(s, parameter_match[i].string), parameter_match[i].logic);
       } while (!parameter_match[i].last);
@@ -598,14 +605,14 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
 
     if (xdef) {
       if (!(data = SDDS_GetColumnInDoubles(&SDDS_dataset, xdef->name)) || (i = copy_doubles_with_sampling((mpl_flags & SWAP ? mpl_data->c2 : mpl_data->c1) + mpl_data->n_data, data, n_rows, sample_interval)) != new_points) {
-        sprintf(s, "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
+        snprintf(s, sizeof(s), "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
         SDDS_SetError(s);
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return (0);
       }
       free(data);
       if (!(data = SDDS_GetColumnInDoubles(&SDDS_dataset, ydef->name)) || (i = copy_doubles_with_sampling((mpl_flags & SWAP ? mpl_data->c1 : mpl_data->c2) + mpl_data->n_data, data, n_rows, sample_interval)) != new_points) {
-        sprintf(s, "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
+        snprintf(s, sizeof(s), "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
         SDDS_SetError(s);
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
         return (0);
@@ -613,7 +620,7 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
       free(data);
       if (sxdef) {
         if (!(data = SDDS_GetColumnInDoubles(&SDDS_dataset, sxdef->name)) || (i = copy_doubles_with_sampling((mpl_flags & SWAP ? mpl_data->s2 : mpl_data->s1) + mpl_data->n_data, data, n_rows, sample_interval)) != new_points) {
-          sprintf(s, "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
+          snprintf(s, sizeof(s), "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
           SDDS_SetError(s);
           SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
           return (0);
@@ -622,7 +629,7 @@ int32_t SDDS_ReadIntoMplTable(TABLE *mpl_data, char *file, int64_t sample_interv
       }
       if (sydef) {
         if (!(data = SDDS_GetColumnInDoubles(&SDDS_dataset, sydef->name)) || (i = copy_doubles_with_sampling((mpl_flags & SWAP ? mpl_data->s1 : mpl_data->s2) + mpl_data->n_data, data, n_rows, sample_interval)) != new_points) {
-          sprintf(s, "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
+          snprintf(s, sizeof(s), "Sampling problem: %" PRId64 " rows created, %" PRId64 " expected", i, new_points);
           SDDS_SetError(s);
           SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
           return (0);
@@ -767,13 +774,13 @@ int32_t SDDS_AddMplDefinition(SDDS_DATASET *SDDS_dataset, char *label, char *suf
 
   unit = NULL;
   if (SDDS_StringIsBlank(label)) {
-    name = SDDS_Malloc(sizeof(*name) * (strlen(default_name) + (suffix ? strlen(suffix) : 0) + 1));
-    sprintf(name, "%s%s", default_name, suffix ? suffix : "");
+    if (!(name = SDDS_AllocateFormattedString("%s%s", default_name, suffix ? suffix : "")))
+      return -1;
     SDDS_CopyString(&symbol, name);
   } else {
     SDDS_ExtractNameAndUnit(&symbol, &unit, label);
-    name = SDDS_Malloc(sizeof(*name) * (strlen(symbol) + (suffix ? strlen(suffix) : 0) + 1));
-    sprintf(name, "%s%s", symbol, suffix ? suffix : "");
+    if (!(name = SDDS_AllocateFormattedString("%s%s", symbol, suffix ? suffix : "")))
+      return -1;
     SDDS_FixMplName(name);
   }
   if (SDDS_GetColumnIndex(SDDS_dataset, name) >= 0) {
@@ -840,8 +847,8 @@ int32_t SDDS_WriteMplTable(TABLE *mpl_data, char *file) {
 
   if (fexists(file)) {
     char *buffer;
-    buffer = SDDS_Malloc(sizeof(*file) * (strlen(file) + 2));
-    sprintf(buffer, "%s~", file);
+    if (!(buffer = SDDS_AllocateFormattedString("%s~", file)))
+      return 0;
     if (rename(file, buffer) != 0) {
       SDDS_SetError("Cannot save previous version of output file (SDDS_WriteMplTable)");
       free(buffer);

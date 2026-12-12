@@ -742,7 +742,7 @@ int32_t SDDS_SetParametersFromDoubles(SDDS_DATASET *SDDS_dataset, int32_t mode, 
         break;
       }
       if (index < 0 || index >= layout->n_parameters) {
-        sprintf(s, "Unable to set parameter values--index %" PRId32 " out of range [%d, %" PRId32 "] (SDDS_SetParametersFromDoubles)", index, 0, layout->n_parameters);
+        snprintf(s, sizeof(s), "Unable to set parameter values--index %" PRId32 " out of range [%d, %" PRId32 "] (SDDS_SetParametersFromDoubles)", index, 0, layout->n_parameters);
         SDDS_SetError(s);
         retval = 0;
         break;
@@ -883,7 +883,7 @@ int32_t SDDS_SetParametersFromLongDoubles(SDDS_DATASET *SDDS_dataset, int32_t mo
         break;
       }
       if (index < 0 || index >= layout->n_parameters) {
-        sprintf(s, "Unable to set parameter values--index %" PRId32 " out of range [%d, %" PRId32 "] (SDDS_SetParametersFromLongDoubles)", index, 0, layout->n_parameters);
+        snprintf(s, sizeof(s), "Unable to set parameter values--index %" PRId32 " out of range [%d, %" PRId32 "] (SDDS_SetParametersFromLongDoubles)", index, 0, layout->n_parameters);
         SDDS_SetError(s);
         retval = 0;
         break;
@@ -1025,7 +1025,7 @@ int32_t SDDS_SetRowValues(SDDS_DATASET *SDDS_dataset, int32_t mode, int64_t row,
     return (0);
   row -= SDDS_dataset->first_row_in_mem;
   if (row >= SDDS_dataset->n_rows_allocated) {
-    sprintf(buffer, "Unable to set column values--row number (%" PRId64 ") exceeds exceeds allocated memory (%" PRId64 ") (SDDS_SetRowValues)", row, SDDS_dataset->n_rows_allocated);
+    snprintf(buffer, sizeof(buffer), "Unable to set column values--row number (%" PRId64 ") exceeds exceeds allocated memory (%" PRId64 ") (SDDS_SetRowValues)", row, SDDS_dataset->n_rows_allocated);
     SDDS_SetError(buffer);
     return (0);
   }
@@ -1810,7 +1810,7 @@ int32_t SDDS_SetColumnFromDoubles(SDDS_DATASET *SDDS_dataset, int32_t mode, doub
       stringArray = (char **)malloc(sizeof(char *) * rows);
       for (i = 0; i < rows; i++) {
         stringArray[i] = (char *)malloc(sizeof(char) * 40);
-        sprintf(stringArray[i], "%.15lg", data[i]);
+        snprintf(stringArray[i], 40, "%.15lg", data[i]);
       }
       if (!SDDS_CopyStringArray((char **)(SDDS_dataset->data[index]), (char **)stringArray, rows)) {
         SDDS_SetError("Unable to set column--error copying string data (SDDS_SetColumnFromDoubles)");
@@ -1944,9 +1944,9 @@ int32_t SDDS_SetColumnFromLongDoubles(SDDS_DATASET *SDDS_dataset, int32_t mode, 
       for (i = 0; i < rows; i++) {
         stringArray[i] = (char *)malloc(sizeof(char) * 40);
         if (LDBL_DIG == 18) {
-          sprintf(stringArray[i], "%.18Lg", data[i]);
+          snprintf(stringArray[i], 40, "%.18Lg", data[i]);
         } else {
-          sprintf(stringArray[i], "%.15Lg", data[i]);
+          snprintf(stringArray[i], 40, "%.15Lg", data[i]);
         }
       }
       if (!SDDS_CopyStringArray((char **)(SDDS_dataset->data[index]), (char **)stringArray, rows)) {
@@ -2080,7 +2080,7 @@ int32_t SDDS_SetColumnFromFloats(SDDS_DATASET *SDDS_dataset, int32_t mode, float
       stringArray = (char **)malloc(sizeof(char *) * rows);
       for (i = 0; i < rows; i++) {
         stringArray[i] = (char *)malloc(sizeof(char) * 40);
-        sprintf(stringArray[i], "%.8g", data[i]);
+        snprintf(stringArray[i], 40, "%.8g", data[i]);
       }
       if (!SDDS_CopyStringArray((char **)(SDDS_dataset->data[index]), (char **)stringArray, rows)) {
         SDDS_SetError("Unable to set column--error copying string data (SDDS_SetColumnFromFloats)");
@@ -2213,7 +2213,7 @@ int32_t SDDS_SetColumnFromLongs(SDDS_DATASET *SDDS_dataset, int32_t mode, int32_
       stringArray = (char **)malloc(sizeof(char *) * rows);
       for (i = 0; i < rows; i++) {
         stringArray[i] = (char *)malloc(sizeof(char) * 40);
-        sprintf(stringArray[i], "%" PRId32, data[i]);
+        snprintf(stringArray[i], 40, "%" PRId32, data[i]);
       }
       if (!SDDS_CopyStringArray((char **)(SDDS_dataset->data[index]), (char **)stringArray, rows)) {
         SDDS_SetError("Unable to set column--error copying string data (SDDS_SetColumnFromLongs)");

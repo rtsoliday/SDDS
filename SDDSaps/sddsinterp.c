@@ -446,7 +446,9 @@ int main(int argc, char **argv) {
   outputData = tmalloc(sizeof(*outputData) * (depenQuantities));
   depenValue = tmalloc(sizeof(*depenValue) * (depenQuantities));
   rowFlag = NULL;
-  valuesReadCode = 0;
+  /* A zero-page input never reads the values file. Reserve zero for a read
+   * error there, while keeping InterpPointsPage zero for other modes. */
+  valuesReadCode = fileValuesFile ? -1 : 0;
 
   while (doNotRead || (readCode = SDDS_ReadPage(&SDDSin)) > 0) {
     rows = SDDS_CountRowsOfInterest(&SDDSin);
@@ -459,7 +461,7 @@ int main(int argc, char **argv) {
       if (interpPoint)
         free(interpPoint);
       if ((valuesReadCode = SDDS_ReadPage(&SDDSvalues)) == 0)
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+        break;
       else if (valuesReadCode == -1) {
         if (parallelPages) {
           fprintf(stderr, "warning: file %s ends before file %s\n", fileValuesFile, input);
@@ -475,11 +477,8 @@ int main(int argc, char **argv) {
             exit(EXIT_FAILURE);
           }
           /* read the next page of the interpolation data file */
-          if ((readCode = SDDS_ReadPage(&SDDSin)) < 1) {
-            if (readCode == -1)
-              break;
-            SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-          }
+          if ((readCode = SDDS_ReadPage(&SDDSin)) < 1)
+            break;
           rows = SDDS_CountRowsOfInterest(&SDDSin);
           if (indepValue)
             free(indepValue);
@@ -601,6 +600,9 @@ int main(int argc, char **argv) {
     rowFlag = NULL;
   }
 
+  int readFailed = readCode == 0 || (fileValuesFile && valuesReadCode == 0);
+  if (readFailed)
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
   if (!SDDS_Terminate(&SDDSin)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     exit(EXIT_FAILURE);
@@ -616,7 +618,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  return EXIT_SUCCESS;
+  return readFailed ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 double *makeFillInSequence(double *x, int64_t dataRows, int64_t *nPointsReturn) {

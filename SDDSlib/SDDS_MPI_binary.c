@@ -1145,7 +1145,7 @@ int32_t SDDS_MPI_WriteNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset) {
  * @brief Write a continuous binary page of the SDDS dataset using MPI.
  *
  * This function writes an SDDS dataset page in binary format, handling both native
- * and non-native byte orders based on the environment variable `SDDS_OUTPUT_ENDIANESS`.
+ * and non-native byte orders based on the file header.
  * It manages buffer allocation, byte swapping, and coordinates writing across MPI processes.
  *
  * @param SDDS_dataset Pointer to the SDDS_DATASET structure.
@@ -1163,7 +1163,6 @@ int32_t SDDS_MPI_WriteContinuousBinaryPage(SDDS_DATASET *SDDS_dataset) {
 
   MPI_DATASET *MPI_dataset = NULL;
   SDDS_FILEBUFFER *fBuffer;
-  char *outputEndianess = NULL;
 
 #if MPI_DEBUG
   logDebug("SDDS_MPI_WriteContinuousBinaryPage", SDDS_dataset);
@@ -1173,13 +1172,8 @@ int32_t SDDS_MPI_WriteContinuousBinaryPage(SDDS_DATASET *SDDS_dataset) {
 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_MPI_WriteContinuousBinaryPage"))
     return (0);
-  if (SDDS_dataset->layout.version == 6 && SDDS_dataset->layout.byteOrderDeclared &&
-      ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
+  if (SDDS_ShouldSwapOutput(&SDDS_dataset->layout))
     return SDDS_MPI_WriteNonNativeBinaryPage(SDDS_dataset);
-  if (SDDS_dataset->layout.version != 6 && (outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {
-    if (((strncmp(outputEndianess, "big", 3) == 0) && (SDDS_IsBigEndianMachine() == 0)) || ((strncmp(outputEndianess, "little", 6) == 0) && (SDDS_IsBigEndianMachine() == 1)))
-      return SDDS_MPI_WriteNonNativeBinaryPage(SDDS_dataset);
-  }
 
   MPI_dataset = SDDS_dataset->MPI_dataset;
 

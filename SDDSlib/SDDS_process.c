@@ -472,7 +472,7 @@ char *SDDS_GetTagValuePair(char *ptr, char **tag, char **value) {
     while (*ptr == ' ' || *ptr == '\t')
       ptr++;
     if (*ptr++ != '=' || !*ptr) {
-      sprintf(buffer, "Namelist error: Field name %s ends string", *tag);
+      snprintf(buffer, sizeof(buffer), "Namelist error: Field name %s ends string", *tag);
       SDDS_SetError(buffer);
       return NULL;
     }
@@ -482,12 +482,12 @@ char *SDDS_GetTagValuePair(char *ptr, char **tag, char **value) {
   while (*ptr == ' ' || *ptr == '\t')
     ptr++;
   if (!*ptr) {
-    sprintf(buffer, "Namelist error: Field name %s ends string", *tag);
+    snprintf(buffer, sizeof(buffer), "Namelist error: Field name %s ends string", *tag);
     SDDS_SetError(buffer);
     return NULL;
   }
   if (!strlen(*tag)) {
-    sprintf(buffer, "Namelist error: Field name is blank");
+    snprintf(buffer, sizeof(buffer), "Namelist error: Field name is blank");
     SDDS_SetError(buffer);
     return NULL;
   }
@@ -606,7 +606,7 @@ int32_t SDDS_ParseNamelist(void *data, SDDS_FIELD_INFORMATION *fieldInfo, int32_
     if (!tag)
       break; /* normal termination */
     if ((index = SDDS_FindFieldIndex(tag, fieldInfo, fieldInfos)) < 0) {
-      sprintf(buffer, "Unrecognized namelist tag given: %s", tag);
+      snprintf(buffer, sizeof(buffer), "Unrecognized namelist tag given: %s", tag);
       SDDS_SetError(buffer);
       return 0;
     } else {
@@ -617,7 +617,7 @@ int32_t SDDS_ParseNamelist(void *data, SDDS_FIELD_INFORMATION *fieldInfo, int32_
         }
         /* map a string value into an integer */
         if ((longValue = SDDS_MatchEnum(value, fieldInfo[index].enumPair)) < 0) {
-          sprintf(buffer, "Unrecognized value given for %s: %s", tag, value);
+          snprintf(buffer, sizeof(buffer), "Unrecognized value given for %s: %s", tag, value);
           SDDS_SetError(buffer);
           return 0;
         } else

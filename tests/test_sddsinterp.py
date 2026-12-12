@@ -171,6 +171,30 @@ def test_file_values(tmp_path):
   assert y == pytest.approx([1.0, 5.0])
 
 
+@pytest.mark.skipif(not (BIN_DIR / "sdds2stream").exists(), reason="sdds2stream not built")
+@pytest.mark.parametrize("mode", ["", ",parallelPages"], ids=["sequential", "parallel"])
+def test_file_values_with_no_input_pages(tmp_path, mode):
+  source, output = tmp_path / "empty.sdds", tmp_path / "out.sdds"
+  source.write_text("SDDS1\n&column name=x, type=double &end\n&column name=y, type=double &end\n&data mode=ascii &end\n")
+  values = create_values_sdds([0.5, 2.5], tmp_path)
+  subprocess.run([str(SDDSINTERP), str(source), str(output), "-columns=x,y",
+                  f"-fileValues={values},column=x{mode}"], check=True)
+  count = subprocess.run([str(BIN_DIR / "sdds2stream"), str(output), "-npages"],
+                         check=True, capture_output=True, text=True)
+  assert count.stdout.split()[0] == "0"
+
+
+def test_file_values_read_error(tmp_path):
+  source = create_input_sdds(tmp_path)
+  values, output = tmp_path / "points.sdds", tmp_path / "out.sdds"
+  values.write_text("SDDS1\n&column name=x, type=double &end\n&data mode=ascii &end\n1\n0.5\n2\n1.5\n")
+  result = subprocess.run([str(SDDSINTERP), str(source), str(output), "-columns=x,y",
+                           f"-fileValues={values},column=x"], capture_output=True)
+  assert result.returncode > 0
+  assert result.stderr
+  assert read_output(output) == ([0.5], [1.0])
+
+
 def test_printout_and_force_monotonic(tmp_path):
   input_sdds = create_input_sdds(tmp_path)
   output = tmp_path / "printout.sdds"

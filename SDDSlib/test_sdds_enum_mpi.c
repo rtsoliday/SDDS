@@ -551,6 +551,8 @@ static void testSelectedRowMajorRows(const char *directory, int rank, int ranks)
     writer.MPI_dataset->collective_io = (short)collective;
     CHECK(SDDS_DefineColumn(&writer, "selectedValue", NULL, NULL, NULL, NULL, SDDS_DOUBLE, 0) == 0);
     CHECK(SDDS_MPI_WriteLayout(&writer));
+    /* A later change in the output default must not alter this legacy file. */
+    setOutputEndian(!endian);
     for (page = 0; page < 2; page++) {
       double values[3];
       int row;

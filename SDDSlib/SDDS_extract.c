@@ -1478,9 +1478,9 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
         if (LDBL_DIG == 18) {
-          sprintf(buffer, "%22.18Le", ((long double *)rawData)[i]);
+          snprintf(buffer, sizeof(buffer), "%22.18Le", ((long double *)rawData)[i]);
         } else {
-          sprintf(buffer, "%22.15Le", ((long double *)rawData)[i]);
+          snprintf(buffer, sizeof(buffer), "%22.15Le", ((long double *)rawData)[i]);
         }
         SDDS_CopyString(&data[j++], buffer);
       }
@@ -1489,7 +1489,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_DOUBLE:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%22.15le", ((double *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%22.15le", ((double *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1497,7 +1497,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_FLOAT:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%15.8e", ((float *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%15.8e", ((float *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1505,7 +1505,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_LONG64:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%" PRId64, ((int64_t *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%" PRId64, ((int64_t *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1513,7 +1513,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_ULONG64:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%" PRIu64, ((uint64_t *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%" PRIu64, ((uint64_t *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1521,7 +1521,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_LONG:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%" PRId32, ((int32_t *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%" PRId32, ((int32_t *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1529,7 +1529,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_ULONG:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%" PRIu32, ((uint32_t *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%" PRIu32, ((uint32_t *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1537,7 +1537,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_SHORT:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%hd", ((short *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%hd", ((short *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1545,7 +1545,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_USHORT:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%hu", ((unsigned short *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%hu", ((unsigned short *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -1553,7 +1553,7 @@ char **SDDS_GetColumnInString(SDDS_DATASET *SDDS_dataset, char *column_name) {
   case SDDS_CHARACTER:
     for (i = j = 0; i < SDDS_dataset->n_rows; i++) {
       if (SDDS_dataset->row_flag[i]) {
-        sprintf(buffer, "%c", ((char *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%c", ((char *)rawData)[i]);
         SDDS_CopyString(&data[j++], buffer);
       }
     }
@@ -2887,37 +2887,37 @@ char *SDDS_GetParameterAsString(SDDS_DATASET *SDDS_dataset, char *parameter_name
   switch (type) {
   case SDDS_LONGDOUBLE:
     if (LDBL_DIG == 18) {
-      sprintf(buffer, "%.18Le", *(long double *)value);
+      snprintf(buffer, sizeof(buffer), "%.18Le", *(long double *)value);
     } else {
-      sprintf(buffer, "%.15Le", *(long double *)value);
+      snprintf(buffer, sizeof(buffer), "%.15Le", *(long double *)value);
     }
     break;
   case SDDS_DOUBLE:
-    sprintf(buffer, "%.15le", *(double *)value);
+    snprintf(buffer, sizeof(buffer), "%.15le", *(double *)value);
     break;
   case SDDS_FLOAT:
-    sprintf(buffer, "%.8e", *(float *)value);
+    snprintf(buffer, sizeof(buffer), "%.8e", *(float *)value);
     break;
   case SDDS_LONG64:
-    sprintf(buffer, "%" PRId64, *(int64_t *)value);
+    snprintf(buffer, sizeof(buffer), "%" PRId64, *(int64_t *)value);
     break;
   case SDDS_ULONG64:
-    sprintf(buffer, "%" PRIu64, *(uint64_t *)value);
+    snprintf(buffer, sizeof(buffer), "%" PRIu64, *(uint64_t *)value);
     break;
   case SDDS_LONG:
-    sprintf(buffer, "%" PRId32, *(int32_t *)value);
+    snprintf(buffer, sizeof(buffer), "%" PRId32, *(int32_t *)value);
     break;
   case SDDS_ULONG:
-    sprintf(buffer, "%" PRIu32, *(uint32_t *)value);
+    snprintf(buffer, sizeof(buffer), "%" PRIu32, *(uint32_t *)value);
     break;
   case SDDS_SHORT:
-    sprintf(buffer, "%hd", *(short *)value);
+    snprintf(buffer, sizeof(buffer), "%hd", *(short *)value);
     break;
   case SDDS_USHORT:
-    sprintf(buffer, "%hu", *(unsigned short *)value);
+    snprintf(buffer, sizeof(buffer), "%hu", *(unsigned short *)value);
     break;
   case SDDS_CHARACTER:
-    sprintf(buffer, "%c", *(char *)value);
+    snprintf(buffer, sizeof(buffer), "%c", *(char *)value);
     break;
   default:
     SDDS_SetError("Unknown data type of parameter (SDDS_GetParameterAsString)");
@@ -2961,7 +2961,7 @@ char *SDDS_GetParameterAsString(SDDS_DATASET *SDDS_dataset, char *parameter_name
  */
 char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *parameter_name, char **memory, char *suppliedformat) {
   int32_t index, type;
-  char buffer[SDDS_MAXLINE], *parValue;
+  char *parValue;
   void *value;
   char *format = NULL;
 
@@ -3014,51 +3014,48 @@ char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *param
       return (NULL);
     }
   } else {
-    if (SDDS_GetParameterInformation(SDDS_dataset, "format_string", &format, SDDS_GET_BY_INDEX, index) != SDDS_STRING) {
-      SDDS_SetError("Unable to get parameter value--parameter definition is invalid (SDDS_GetParameterAsFormattedString)");
-      return (NULL);
-    }
+    format = SDDS_dataset->layout.parameter_definition[index].format_string;
   }
   value = SDDS_dataset->parameter[index];
 
   if (!SDDS_StringIsBlank(format)) {
     switch (type) {
     case SDDS_LONGDOUBLE:
-      sprintf(buffer, format, *(long double *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(long double *)value);
       break;
     case SDDS_DOUBLE:
-      sprintf(buffer, format, *(double *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(double *)value);
       break;
     case SDDS_FLOAT:
-      sprintf(buffer, format, *(float *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(float *)value);
       break;
     case SDDS_LONG64:
-      sprintf(buffer, format, *(int64_t *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(int64_t *)value);
       break;
     case SDDS_ULONG64:
-      sprintf(buffer, format, *(uint64_t *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(uint64_t *)value);
       break;
     case SDDS_LONG:
-      sprintf(buffer, format, *(int32_t *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(int32_t *)value);
       break;
     case SDDS_ULONG:
-      sprintf(buffer, format, *(uint32_t *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(uint32_t *)value);
       break;
     case SDDS_SHORT:
-      sprintf(buffer, format, *(short *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(short *)value);
       break;
     case SDDS_USHORT:
-      sprintf(buffer, format, *(unsigned short *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(unsigned short *)value);
       break;
     case SDDS_CHARACTER:
-      sprintf(buffer, format, *(char *)value);
+      parValue = SDDS_AllocateFormattedString(format, *(char *)value);
       break;
     case SDDS_STRING:
       if (!SDDS_VerifyStringFormat(format)) {
         SDDS_SetError("Unable to get parameter value--string format must have exactly one string conversion (SDDS_GetParameterAsFormattedString)");
         return (NULL);
       }
-      sprintf(buffer, format, *(char **)value);
+      parValue = SDDS_AllocateFormattedString(format, *(char **)value);
       break;
     default:
       SDDS_SetError("Unknown data type of parameter (SDDS_GetParameterAsFormattedString)");
@@ -3068,51 +3065,48 @@ char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *param
     switch (type) {
     case SDDS_LONGDOUBLE:
       if (LDBL_DIG == 18) {
-        sprintf(buffer, "%22.18Le", *(long double *)value);
+        parValue = SDDS_AllocateFormattedString("%22.18Le", *(long double *)value);
       } else {
-        sprintf(buffer, "%22.15Le", *(long double *)value);
+        parValue = SDDS_AllocateFormattedString("%22.15Le", *(long double *)value);
       }
       break;
     case SDDS_DOUBLE:
-      sprintf(buffer, "%22.15le", *(double *)value);
+      parValue = SDDS_AllocateFormattedString("%22.15le", *(double *)value);
       break;
     case SDDS_FLOAT:
-      sprintf(buffer, "%15.8e", *(float *)value);
+      parValue = SDDS_AllocateFormattedString("%15.8e", *(float *)value);
       break;
     case SDDS_LONG64:
-      sprintf(buffer, "%" PRId64, *(int64_t *)value);
+      parValue = SDDS_AllocateFormattedString("%" PRId64, *(int64_t *)value);
       break;
     case SDDS_ULONG64:
-      sprintf(buffer, "%" PRIu64, *(uint64_t *)value);
+      parValue = SDDS_AllocateFormattedString("%" PRIu64, *(uint64_t *)value);
       break;
     case SDDS_LONG:
-      sprintf(buffer, "%" PRId32, *(int32_t *)value);
+      parValue = SDDS_AllocateFormattedString("%" PRId32, *(int32_t *)value);
       break;
     case SDDS_ULONG:
-      sprintf(buffer, "%" PRIu32, *(uint32_t *)value);
+      parValue = SDDS_AllocateFormattedString("%" PRIu32, *(uint32_t *)value);
       break;
     case SDDS_SHORT:
-      sprintf(buffer, "%hd", *(short *)value);
+      parValue = SDDS_AllocateFormattedString("%hd", *(short *)value);
       break;
     case SDDS_USHORT:
-      sprintf(buffer, "%hu", *(unsigned short *)value);
+      parValue = SDDS_AllocateFormattedString("%hu", *(unsigned short *)value);
       break;
     case SDDS_CHARACTER:
-      sprintf(buffer, "%c", *(char *)value);
+      parValue = SDDS_AllocateFormattedString("%c", *(char *)value);
       break;
     case SDDS_STRING:
-      sprintf(buffer, "%s", *(char **)value);
+      parValue = SDDS_AllocateFormattedString("%s", *(char **)value);
       break;
     default:
       SDDS_SetError("Unknown data type of parameter (SDDS_GetParameterAsFormattedString)");
       return (NULL);
     }
   }
-  if (!(parValue = malloc(sizeof(char) * (strlen(buffer) + 1)))) {
-    SDDS_SetError("Unable to get parameter value--memory allocation failure (SDDS_GetParameterAsFormattedString)");
-    return (NULL);
-  }
-  strcpy(parValue, buffer);
+  if (!parValue)
+    return NULL;
   if (memory)
     *memory = parValue;
   return parValue;
@@ -3214,7 +3208,7 @@ void *SDDS_GetMatrixFromColumn(SDDS_DATASET *SDDS_dataset, char *column_name, in
   }
   if (n_rows != dimension1 * dimension2) {
     char s[1024];
-    sprintf(s, "Unable to get matrix--number of rows (%" PRId64 ") doesn't correspond to given dimensions (%" PRId64 " x %" PRId64 ") (SDDS_GetMatrixFromColumn)", n_rows, dimension1, dimension2);
+    snprintf(s, sizeof(s), "Unable to get matrix--number of rows (%" PRId64 ") doesn't correspond to given dimensions (%" PRId64 " x %" PRId64 ") (SDDS_GetMatrixFromColumn)", n_rows, dimension1, dimension2);
     SDDS_SetError(s);
     return (NULL);
   }
@@ -3286,7 +3280,7 @@ void *SDDS_GetDoubleMatrixFromColumn(SDDS_DATASET *SDDS_dataset, char *column_na
   }
   if (n_rows != dimension1 * dimension2) {
     char s[1024];
-    sprintf(s, "Unable to get matrix--number of rows (%" PRId64 ") doesn't correspond to given dimensions (%" PRId64 " x %" PRId64 ") (SDDS_GetDoubleMatrixFromColumn)", n_rows, dimension1, dimension2);
+    snprintf(s, sizeof(s), "Unable to get matrix--number of rows (%" PRId64 ") doesn't correspond to given dimensions (%" PRId64 " x %" PRId64 ") (SDDS_GetDoubleMatrixFromColumn)", n_rows, dimension1, dimension2);
     SDDS_SetError(s);
     return (NULL);
   }
@@ -4440,64 +4434,64 @@ char **SDDS_GetArrayInString(SDDS_DATASET *SDDS_dataset, char *array_name, int32
   case SDDS_LONGDOUBLE:
     for (i = 0; i < elements; i++) {
       if (LDBL_DIG == 18) {
-        sprintf(buffer, "%22.18Le", ((long double *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%22.18Le", ((long double *)rawData)[i]);
       } else {
-        sprintf(buffer, "%22.15Le", ((long double *)rawData)[i]);
+        snprintf(buffer, sizeof(buffer), "%22.15Le", ((long double *)rawData)[i]);
       }
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_DOUBLE:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%22.15le", ((double *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%22.15le", ((double *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_FLOAT:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%15.8e", ((float *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%15.8e", ((float *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_LONG64:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%" PRId64, ((int64_t *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%" PRId64, ((int64_t *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_ULONG64:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%" PRIu64, ((uint64_t *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%" PRIu64, ((uint64_t *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_LONG:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%" PRId32, ((int32_t *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%" PRId32, ((int32_t *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_ULONG:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%" PRIu32, ((uint32_t *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%" PRIu32, ((uint32_t *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_SHORT:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%hd", ((short *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%hd", ((short *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_USHORT:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%hu", ((unsigned short *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%hu", ((unsigned short *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;
   case SDDS_CHARACTER:
     for (i = 0; i < elements; i++) {
-      sprintf(buffer, "%c", ((char *)rawData)[i]);
+      snprintf(buffer, sizeof(buffer), "%c", ((char *)rawData)[i]);
       SDDS_CopyString(&data[i], buffer);
     }
     break;

@@ -73,7 +73,7 @@ int32_t SDDS_InitializeCopy(SDDS_DATASET *SDDS_target, SDDS_DATASET *SDDS_source
   SDDS_target->layout.lzmaFile = 0;
   if (filename) {
     if (SDDS_FileIsLocked(filename)) {
-      sprintf(s, "unable to open file %s for copy--file is locked (SDDS_InitializeCopy)", filename);
+      snprintf(s, sizeof(s), "unable to open file %s for copy--file is locked (SDDS_InitializeCopy)", filename);
       SDDS_SetError(s);
       return 0;
     }
@@ -107,7 +107,11 @@ int32_t SDDS_InitializeCopy(SDDS_DATASET *SDDS_target, SDDS_DATASET *SDDS_source
 #if defined(zLib)
     if ((extension = strrchr(filename, '.')) && strcmp(extension, ".gz") == 0) {
       SDDS_target->layout.gzipFile = 1;
-      if ((SDDS_target->layout.gzfp = gzdopen(fileno(SDDS_target->layout.fp), filemode)) == NULL) {
+      if ((SDDS_target->layout.gzfp = SDDS_GZipOpenStream(SDDS_target->layout.fp, filemode)) == NULL) {
+        fclose(SDDS_target->layout.fp);
+        SDDS_target->layout.fp = NULL;
+        free(SDDS_target->layout.filename);
+        SDDS_target->layout.filename = NULL;
         snprintf(s, sizeof(s), "Unable to open compressed file %s for writing (SDDS_InitializeCopy)", filename);
         SDDS_SetError(s);
         return 0;
@@ -131,7 +135,7 @@ int32_t SDDS_InitializeCopy(SDDS_DATASET *SDDS_target, SDDS_DATASET *SDDS_source
 #if defined(_WIN32)
       if (strcmp(filemode, "m") != 0) {
         if (_setmode(_fileno(SDDS_target->layout.fp), _O_BINARY) == -1) {
-          sprintf(s, "unable to set stdout or stdin to binary mode");
+          snprintf(s, sizeof(s), "unable to set stdout or stdin to binary mode");
           SDDS_SetError(s);
           return 0;
         }

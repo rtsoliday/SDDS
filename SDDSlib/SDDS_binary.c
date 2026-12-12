@@ -773,6 +773,17 @@ int32_t SDDS_GZipFlushBuffer(gzFile gzfp, SDDS_FILEBUFFER *fBuffer) {
 #endif
 
 /**
+ * @brief Use the file's byte order for every page and row-count update.
+ *
+ * SDDS_WriteLayout resolves SDDS_OUTPUT_ENDIANESS for new files. An append
+ * must follow the existing header, including the native default of older files.
+ */
+int32_t SDDS_ShouldSwapOutput(const SDDS_LAYOUT *layout) {
+  return layout->byteOrderDeclared &&
+         ((layout->byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine());
+}
+
+/**
  * Writes a binary page of data to an SDDS dataset, handling compression and buffering.
  *
  * This function writes a binary page (including parameters, arrays, and row data) to the SDDS dataset
@@ -806,16 +817,9 @@ int32_t SDDS_WriteBinaryPage(SDDS_DATASET *SDDS_dataset) {
   int32_t min32 = INT32_MIN, rows32;
   /*  static char buffer[SDDS_MAXLINE]; */
   SDDS_FILEBUFFER *fBuffer;
-  char *outputEndianess = NULL;
 
-  /* Honour the declared order of any version, so pages appended to a non-native file match it. */
-  if (SDDS_dataset->layout.byteOrderDeclared &&
-      ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
+  if (SDDS_ShouldSwapOutput(&SDDS_dataset->layout))
     return SDDS_WriteNonNativeBinaryPage(SDDS_dataset);
-  if (SDDS_dataset->layout.version != 6 && (outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {
-    if (((strncmp(outputEndianess, "big", 3) == 0) && (SDDS_IsBigEndianMachine() == 0)) || ((strncmp(outputEndianess, "little", 6) == 0) && (SDDS_IsBigEndianMachine() == 1)))
-      return SDDS_WriteNonNativeBinaryPage(SDDS_dataset);
-  }
 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_WriteBinaryPage"))
     return (0);
@@ -1120,8 +1124,7 @@ int32_t SDDS_WriteBinaryPage(SDDS_DATASET *SDDS_dataset) {
  *
  * @details
  * The function performs several checks before updating:
- * - Checks the environment variable `SDDS_OUTPUT_ENDIANESS` to determine if a non-native
- *   binary update is required.
+ * - Checks the file's byte order to determine if a non-native update is required.
  * - Validates the dataset structure.
  * - Ensures that the dataset is not using gzip or LZMA compression, or is not in column-major
  *   data mode.
@@ -1137,16 +1140,9 @@ int32_t SDDS_UpdateBinaryPage(SDDS_DATASET *SDDS_dataset, uint32_t mode) {
   int64_t i, rows, offset, code, fixed_rows;
   int32_t min32 = INT32_MIN, rows32;
   SDDS_FILEBUFFER *fBuffer;
-  char *outputEndianess = NULL;
 
-  /* Honour the declared order of any version, so pages appended to a non-native file match it. */
-  if (SDDS_dataset->layout.byteOrderDeclared &&
-      ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
+  if (SDDS_ShouldSwapOutput(&SDDS_dataset->layout))
     return SDDS_UpdateNonNativeBinaryPage(SDDS_dataset, mode);
-  if (SDDS_dataset->layout.version != 6 && (outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {
-    if (((strncmp(outputEndianess, "big", 3) == 0) && (SDDS_IsBigEndianMachine() == 0)) || ((strncmp(outputEndianess, "little", 6) == 0) && (SDDS_IsBigEndianMachine() == 1)))
-      return SDDS_UpdateNonNativeBinaryPage(SDDS_dataset, mode);
-  }
 
 #ifdef DEBUG
   fprintf(stderr, "%" PRId64 " virtual rows present, first=%" PRId64 "\n", SDDS_CountRowsOfInterest(SDDS_dataset), SDDS_dataset->first_row_in_mem);

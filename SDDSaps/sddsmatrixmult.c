@@ -92,7 +92,8 @@ static char *USAGE =
   "  Multiplies matrices from SDDS files file1 and file2.\n"
   "  - file1: SDDS file for the left-hand matrix of the product.\n"
   "  - file2: SDDS file for the right-hand matrix of the product.\n"
-  "  - output: SDDS file for the resulting product matrix.\n\n"
+  "  - output: SDDS file for the resulting product matrix. In-place output replaces file1\n"
+  "    and backs it up as file1~, including with -commute.\n\n"
   "Author:\n"
   "  L. Emery ANL (" __DATE__ " " __TIME__ ", SVN revision: " SVN_VERSION ")\n";
 
@@ -102,7 +103,7 @@ int main(int argc, char **argv) {
   SCANNED_ARG *s_arg;
   SDDS_TABLE input1Page, input2Page, outputPage;
 
-  char *inputfile1, *inputfile2, *outputfile;
+  char *inputfile1, *inputfile2, *outputfile, *inPlaceTarget;
   char **Input1Column, **Input1DoubleColumn;
   char **Input2Column, **Input2DoubleColumn;
   char **OutputDoubleColumn;
@@ -119,7 +120,7 @@ int main(int argc, char **argv) {
   unsigned long pipeFlags, majorOrderFlag;
   long tmpfile_used, noWarnings;
   long reuse;
-  int threads;
+  int threads, outputStarted = 0;
   short columnMajorOrder = -1;
 
   SDDS_RegisterProgramName(argv[0]);
@@ -200,6 +201,7 @@ int main(int argc, char **argv) {
   }
 
   processFilenames("sddsmatrixmult", &inputfile1, &outputfile, pipeFlags, noWarnings, &tmpfile_used);
+  inPlaceTarget = inputfile1;
   if (!inputfile2)
     SDDS_Bomb("Second input file not specified");
 
@@ -220,45 +222,30 @@ int main(int argc, char **argv) {
 
   Input2Column = (char **)SDDS_GetColumnNames(&input2Page, &Input2Columns);
 
-  if (!SDDS_InitializeOutput(&outputPage, ascii ? SDDS_ASCII : SDDS_BINARY, 1, "Matrix product", "Matrix product", outputfile))
-    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
-
-  if (columnMajorOrder != -1)
-    outputPage.layout.data_mode.column_major = columnMajorOrder;
-  else
-    outputPage.layout.data_mode.column_major = input1Page.layout.data_mode.column_major;
-
   /* Process data pages */
   while (1) {
     ipage1 = SDDS_ReadTable(&input1Page);
-    if (ipage1 == 0) {
-      /* Still fail, but keep the pages already written readable. */
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    ipage2 = ipage1 == 0 ? 0 : SDDS_ReadTable(&input2Page);
+    if (ipage1 == 0 || ipage2 == 0 || (!outputStarted && (ipage1 < 0 || ipage2 < 0))) {
+      if (ipage1 == 0 || ipage2 == 0)
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      else
+        fprintf(stderr, "Unable to multiply an empty matrix input: %s\n",
+                ipage1 < 0 ? (inputfile1 ? inputfile1 : "stdin") : (inputfile2 ? inputfile2 : "stdin"));
       SDDS_Terminate(&input1Page);
       SDDS_Terminate(&input2Page);
-      if (!SDDS_Terminate(&outputPage))
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
-      if (tmpfile_used)
-        remove(outputfile);
-      return EXIT_FAILURE;
-    }
-    ipage2 = SDDS_ReadTable(&input2Page);
-    if (ipage2 == 0) {
-      /* Still fail, but keep the pages already written readable. */
-      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
-      SDDS_Terminate(&input1Page);
-      SDDS_Terminate(&input2Page);
-      if (!SDDS_Terminate(&outputPage))
-        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
-      if (tmpfile_used)
-        remove(outputfile);
+      if (outputStarted) {
+        /* Keep completed pages readable after a later read error. */
+        if (!SDDS_Terminate(&outputPage))
+          SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        if (tmpfile_used)
+          remove(outputfile);
+      }
       return EXIT_FAILURE;
     }
     if ((reuse && (ipage1 < 0 && ipage2 < 0)) ||
         (!reuse && (ipage1 < 0 || ipage2 < 0)))
       break;
-    if (reuse && ((ipage1 < 0 && !lastPage1) || (ipage2 < 0 && !lastPage2)))
-      SDDS_Bomb("Unable to reuse a page from an empty matrix input");
 
     ipage = MAX(ipage1, ipage2);
 
@@ -397,7 +384,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Output file will either have no columns or no rows in page %ld.\n", ipage);
     }
 
-    if (ipage == 1) {
+    /* Open the destination only once we have a product to write. */
+    if (!outputStarted) {
+      if (!SDDS_InitializeOutput(&outputPage, ascii ? SDDS_ASCII : SDDS_BINARY, 1, "Matrix product", "Matrix product", outputfile))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      outputStarted = 1;
+      outputPage.layout.data_mode.column_major = columnMajorOrder != -1 ? columnMajorOrder : input1Page.layout.data_mode.column_major;
       for (i = 0; i < Input2DoubleColumns; i++) {
         if (SDDS_TransferColumnDefinition(&outputPage, &input2Page, Input2DoubleColumn[i], NULL) < 0)
           SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
@@ -427,7 +419,7 @@ int main(int argc, char **argv) {
   if (!SDDS_Terminate(&input1Page) || !SDDS_Terminate(&input2Page) || !SDDS_Terminate(&outputPage))
     SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
 
-  if (tmpfile_used && !replaceFileAndBackUp(inputfile1, outputfile))
+  if (tmpfile_used && !replaceFileAndBackUp(inPlaceTarget, outputfile))
     return EXIT_FAILURE;
 
   return EXIT_SUCCESS;

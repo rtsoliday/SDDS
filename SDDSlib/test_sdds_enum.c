@@ -32,7 +32,7 @@ static void setTestEnvironment(const char *name, const char *value) {
 #endif
 }
 
-/** @brief Finalize both pages in the byte order pinned by the SDDS6 header. */
+/** @brief Finalize both pages in the byte order pinned by the legacy or SDDS6 header. */
 static void fixedRowCountByteOrderTests(const char *directory) {
   char *savedEndian = NULL;
   int useEnum, major, bigEndian, environment, page;
@@ -40,7 +40,7 @@ static void fixedRowCountByteOrderTests(const char *directory) {
   for (useEnum = 0; useEnum < 2; useEnum++)
     for (major = 0; major < 2; major++)
       for (bigEndian = 0; bigEndian < 2; bigEndian++)
-        for (environment = 0; environment < (useEnum ? 3 : 1); environment++) {
+        for (environment = 0; environment < 3; environment++) {
           SDDS_DATASET writer = {0}, reader = {0};
           int32_t codes[][3] = {{10, -1, 0}, {-1, 10, 0}};
           int64_t offsets[2];
@@ -57,10 +57,8 @@ static void fixedRowCountByteOrderTests(const char *directory) {
           CHECK(SDDS_SetRowCountMode(&writer, SDDS_FIXEDROWCOUNT));
           writer.layout.data_mode.column_major = (short)major;
           CHECK(SDDS_WriteLayout(&writer));
-          if (useEnum) {
-            CHECK(writer.layout.version == 6);
-            setTestEnvironment("SDDS_OUTPUT_ENDIANESS", environment == 0 ? NULL : environment == 1 ? "little" : "big");
-          }
+          CHECK(useEnum ? writer.layout.version == 6 : writer.layout.version < 6);
+          setTestEnvironment("SDDS_OUTPUT_ENDIANESS", environment == 0 ? NULL : environment == 1 ? "little" : "big");
           for (page = 0; page < 2; page++) {
             CHECK(SDDS_StartPage(&writer, page + 2));
             CHECK(SDDS_SetColumn(&writer, SDDS_SET_BY_INDEX, codes[page], page + 2, 0));
@@ -425,7 +423,8 @@ static void headerCleanupTests(void) {
     "type=string"
   };
   const size_t length = 65536;
-  char *large = malloc(length + 1), *text = malloc(3 * length + 1024);
+  const size_t textSize = 3 * length + 1024;
+  char *large = malloc(length + 1), *text = malloc(textSize);
   size_t before = 0, after;
   int iteration, kind, test;
   CHECK(large && text);
@@ -436,9 +435,9 @@ static void headerCleanupTests(void) {
       char *p = text;
       if (test == 6 && kind != 1) continue;
       dataset.layout.version = test == 4 ? 5 : 6;
-      p += sprintf(p, "name=headerCleanupProbe,symbol=s,description=\"%s\",", large);
-      if (kind == 1) p += sprintf(p, "fixed_value=\"%s\",", test == 5 ? "10" : large);
-      if (kind == 2) p += sprintf(p, "group_name=\"%s\",", large);
+      p += snprintf(p, textSize - (size_t)(p - text), "name=headerCleanupProbe,symbol=s,description=\"%s\",", large);
+      if (kind == 1) p += snprintf(p, textSize - (size_t)(p - text), "fixed_value=\"%s\",", test == 5 ? "10" : large);
+      if (kind == 2) p += snprintf(p, textSize - (size_t)(p - text), "group_name=\"%s\",", large);
       strcpy(p, suffixes[test]);
       CHECK(process[kind](&dataset, text) == (test >= 5));
       if (test >= 5) {
@@ -452,14 +451,14 @@ static void headerCleanupTests(void) {
     {
       SDDS_DATASET dataset = {0};
       dataset.layout.version = 6;
-      sprintf(text, "text=\"%s\",contents=content,unknown=bad", large);
+      snprintf(text, textSize, "text=\"%s\",contents=content,unknown=bad", large);
       CHECK(!SDDS_ProcessDescription(&dataset, text));
       CHECK(!dataset.layout.description && !dataset.layout.contents);
-      sprintf(text, "name=headerCleanupAssociate,filename=file,description=\"%s\",unknown=bad", large);
+      snprintf(text, textSize, "name=headerCleanupAssociate,filename=file,description=\"%s\",unknown=bad", large);
       CHECK(!SDDS_ProcessAssociateDefinition(&dataset, text));
-      sprintf(text, "filename=\"%s\",unknown=bad", large);
+      snprintf(text, textSize, "filename=\"%s\",unknown=bad", large);
       CHECK(!SDDS_ProcessIncludeCommand(&dataset, text));
-      sprintf(text, "filename=\"%s\"", large);
+      snprintf(text, textSize, "filename=\"%s\"", large);
       CHECK(!SDDS_ProcessIncludeCommand(&dataset, text));
       CHECK(SDDS_Terminate(&dataset));
       SDDS_ClearErrors();
@@ -483,7 +482,7 @@ static void lookupScaling(void) {
     SDDS_ENUM_DEFINITION *dictionary;
     clock_t start;
     CHECK(text);
-    for (i = 0; i < n; i++) used += sprintf(text + used, "%s%d:label%d", i ? "," : "", i, i);
+    for (i = 0; i < n; i++) used += snprintf(text + used, (size_t)n * 32 - used, "%s%d:label%d", i ? "," : "", i, i);
     dictionary = SDDS_CreateEnumDefinition(text);
     CHECK(dictionary);
     start = clock();
@@ -1075,7 +1074,7 @@ static double rowCopyTime(int cardinality) {
   double elapsed;
   CHECK(values);
   for (i = 0; i < cardinality; i++)
-    out += sprintf(out, "%s%d:copyState%05d", i ? "," : "", i, i);
+    out += snprintf(out, (size_t)cardinality * 40 - (size_t)(out - values), "%s%d:copyState%05d", i ? "," : "", i, i);
   CHECK(SDDS_InitializeOutput(&source, SDDS_BINARY, 1, NULL, NULL, NULL));
   CHECK(SDDS_DefineEnumColumn(&source, "enumCopyScaling", NULL, NULL, NULL, NULL, values, 0) == 0);
   CHECK(SDDS_InitializeCopy(&target, &source, NULL, "m"));
@@ -1237,7 +1236,14 @@ static void formattedEnumParameterTests(void) {
   CHECK(SDDS_InitializeCopy(&dataset, &input, NULL, "m"));
   CHECK(SDDS_DefineEnumParameter(&dataset, "formattedState", NULL, NULL, NULL, NULL, mapping, NULL) == 0);
   CHECK(SDDS_DefineEnumParameter(&dataset, "longFormattedState", NULL, NULL, NULL, NULL, longMapping, NULL) == 1);
+  CHECK(SDDS_DefineParameter(&dataset, "longPlainString", NULL, NULL, NULL, "[%s]", SDDS_STRING, NULL) == 2);
+  CHECK(SDDS_SaveLayout(&dataset));
   CHECK(SDDS_StartPage(&dataset, 1));
+  CHECK(SDDS_SetParameter(&dataset, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, 2, longMapping + 2));
+  result = SDDS_GetParameterAsFormattedString(&dataset, "longPlainString", NULL, NULL);
+  CHECK(result && strlen(result) == 5002 && result[0] == '[' && result[5001] == ']');
+  CHECK(!memcmp(result + 1, longMapping + 2, 5000));
+  free(result);
   for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
     const char *label = SDDS_EnumCodeToLabel(dataset.layout.parameter_definition[0].enum_definition, codes[i]);
     CHECK(SDDS_SetParameter(&dataset, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, 0, codes[i]));
@@ -1471,6 +1477,18 @@ static void stringFormatTests(void) {
   CHECK(SDDS_SprintTypedValue(&value, 0, SDDS_STRING, "[%-3s]", buffer, SDDS_PRINT_NOQUOTES) && !strcmp(buffer, "[x  ]"));
   CHECK(!SDDS_SprintTypedValue(&value, 0, SDDS_STRING, "%s (%s)", buffer, SDDS_PRINT_NOQUOTES));
   CHECK(SDDS_NumberOfErrors() > 0); SDDS_ClearErrors();
+  value = "a \"b\"";
+  CHECK(SDDS_SprintTypedValue(&value, 0, SDDS_STRING, "[%s]", buffer, 0));
+  CHECK(!strcmp(buffer, "[\"a \\\"b\\\"\"]"));
+  CHECK(!SDDS_SprintTypedValue(&value, 0, SDDS_STRING, "%20000s", buffer, 0));
+  SDDS_ClearErrors();
+  value = malloc(SDDS_PRINT_BUFLEN);
+  CHECK(value);
+  memset(value, '"', SDDS_PRINT_BUFLEN - 3);
+  value[SDDS_PRINT_BUFLEN - 3] = 0;
+  CHECK(!SDDS_SprintTypedValue(&value, 0, SDDS_STRING, NULL, buffer, 0));
+  SDDS_ClearErrors();
+  free(value);
 }
 
 /** @brief Enum labels are quoted like strings only when needed; codes are never quoted. */

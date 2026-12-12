@@ -230,10 +230,11 @@ void cppReadRows(const std::filesystem::path &path, sdds::RowCountMode mode) {
 }
 
 void cppWriteRowMode(const std::filesystem::path &path, sdds::DataMode dataMode,
-                     sdds::RowCountMode rowCountMode) {
+                     sdds::RowCountMode rowCountMode, int extraLines = 0) {
   sdds::DataOptions data;
   data.mode = dataMode;
   data.rowCountMode = rowCountMode;
+  data.additionalHeaderLines = extraLines;
   sdds::LayoutBuilder builder;
   builder.setDataOptions(data).addColumn({{"x", {}, {}, {}, {}, sdds::Type::Double}, 0});
   const auto layout = builder.build();
@@ -246,8 +247,11 @@ void cppWriteRowMode(const std::filesystem::path &path, sdds::DataMode dataMode,
   SDDS_DATASET dataset{};
   auto filename = mutablePath(path);
   assert(SDDS_InitializeInput(&dataset, filename.data()));
+  assert(dataset.layout.data_mode.additional_header_lines == 0);
   assert(SDDS_ReadPage(&dataset) == 1);
   assert(SDDS_CountRowsOfInterest(&dataset) == 2);
+  const auto *column = static_cast<const double *>(dataset.data[0]);
+  assert(column[0] == 1.0 && column[1] == 2.0);
   assert(SDDS_Terminate(&dataset));
 }
 
@@ -259,6 +263,9 @@ void rowCountMatrix(const std::filesystem::path &directory) {
     cppReadRows(cPath, sdds::RowCountMode::Fixed);
     const auto cppPath = directory / ("cpp-fixed-" + modeName + ".sdds");
     cppWriteRowMode(cppPath, dataMode, sdds::RowCountMode::Fixed);
+    const auto copied = directory / ("cpp-extra-lines-" + modeName + ".sdds");
+    cppWriteRowMode(copied, dataMode, sdds::RowCountMode::Variable, 2);
+    cppReadRows(copied, sdds::RowCountMode::Variable);
   }
   const auto cNoCount = directory / "c-no-row-count.sdds";
   cWriteRowMode(cNoCount, sdds::DataMode::Ascii, sdds::RowCountMode::None);

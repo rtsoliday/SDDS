@@ -134,7 +134,7 @@ long SDDS_CompareParameterValues(void *param1, void *param2, long type);
 long keep_element(char *name, char **delete, long deletions, char **retain, long retentions);
 void *SDDS_GetParameterMod(SDDS_DATASET *SDDS_dataset, SDDS_DATASET *SDDS_output, char *parameter_name, void *memory);
 static void WriteStandardPage(SDDS_DATASET *SDDS_output, SDDS_DATASET *SDDS_input, char *inputfile, long inputfiles);
-static void CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **inputfile, long inputfiles, long sparse, int32_t sparse_statistics, long nColumns, int threads);
+static int CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **inputfile, long inputfiles, long sparse, int32_t sparse_statistics, long nColumns, int threads);
 static int checkMetadataType(SDDS_DATASET *dataset, const char *name, int collapse, int32_t expectedType);
 static int checkFixedEnumParameters(SDDS_DATASET *output, SDDS_DATASET *input);
 static int checkEnumLayouts(SDDS_DATASET *output, SDDS_DATASET *input, int collapse);
@@ -596,12 +596,12 @@ int main(int argc, char **argv) {
   if (threads > inputfiles)
     threads = inputfiles;
   if (threads > 1 && inputfiles > 1 && !append && !merge && !collapse && !recover) {
-    CombineStandardInputThreaded(&SDDS_output, inputfile, inputfiles, sparse, sparse_statistics, nColumns, threads);
+    int success = CombineStandardInputThreaded(&SDDS_output, inputfile, inputfiles, sparse, sparse_statistics, nColumns, threads);
     if (!SDDS_Terminate(&SDDS_output)) {
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
       exit(EXIT_FAILURE);
     }
-    return EXIT_SUCCESS;
+    return success ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   if (append) {
     iFile = 1;
@@ -617,6 +617,7 @@ int main(int argc, char **argv) {
   for (; iFile < inputfiles; iFile++) {
     if (inputfiles > 1 && !SDDS_InitializeInput(&SDDS_input, inputfile[iFile])) {
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Terminate(&SDDS_output);
       exit(EXIT_FAILURE);
     }
     first_page = 1;
@@ -802,6 +803,9 @@ int main(int argc, char **argv) {
       SDDS_ClearErrors();
     } else if (retval == 0 || SDDS_NumberOfErrors()) {
       SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      SDDS_Terminate(&SDDS_input);
+      if (!SDDS_Terminate(&SDDS_output))
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
       exit(EXIT_FAILURE);
     }
     if (!SDDS_Terminate(&SDDS_input)) {
@@ -943,7 +947,7 @@ static void WriteStandardPage(SDDS_DATASET *SDDS_output, SDDS_DATASET *SDDS_inpu
   }
 }
 
-static void CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **inputfile, long inputfiles, long sparse, int32_t sparse_statistics, long nColumns, int threads) {
+static int CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **inputfile, long inputfiles, long sparse, int32_t sparse_statistics, long nColumns, int threads) {
   long batchStart;
   int activeThreads;
   int64_t sparseInterval;
@@ -959,7 +963,7 @@ static void CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **input
     int *initialized;
     int32_t *readCode;
     char (*errorMessage)[1024];
-    int batchSize, slot;
+    int batchSize, slot, success = 1;
 
     batchSize = threads;
     if (batchStart + batchSize > inputfiles)
@@ -989,24 +993,35 @@ static void CombineStandardInputThreaded(SDDS_DATASET *SDDS_output, char **input
     for (slot = 0; slot < batchSize; slot++) {
       if (!initialized[slot] || readCode[slot] == 0) {
         fprintf(stderr, "%s\n", errorMessage[slot]);
-        exit(EXIT_FAILURE);
+        success = 0;
+        break;
       }
       while (readCode[slot] > 0) {
         WriteStandardPage(SDDS_output, &SDDS_input[slot], inputfile[batchStart + slot], inputfiles);
         readCode[slot] = SDDS_ReadPageSparse(&SDDS_input[slot], 0, sparseInterval, 0, sparse_statistics);
       }
-      if (readCode[slot] == 0 || !SDDS_Terminate(&SDDS_input[slot])) {
+      if (readCode[slot] == 0) {
         SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
-        exit(EXIT_FAILURE);
+        success = 0;
+        break;
       }
-      initialized[slot] = 0;
+    }
+    /* A later slot may already have opened its input even on an early error. */
+    for (slot = 0; slot < batchSize; slot++) {
+      if (initialized[slot] && !SDDS_Terminate(&SDDS_input[slot])) {
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+        success = 0;
+      }
     }
 
     free(SDDS_input);
     free(initialized);
     free(readCode);
     free(errorMessage);
+    if (!success)
+      return 0;
   }
+  return 1;
 }
 
 void *SDDS_GetParameterMod(SDDS_DATASET *SDDS_dataset, SDDS_DATASET *SDDS_output, char *parameter_name, void *memory) {

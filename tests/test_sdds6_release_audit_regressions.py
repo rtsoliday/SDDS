@@ -36,6 +36,18 @@ def test_output_failure_is_reported(tmp_path, suffix):
   assert result.stderr
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="requires the /dev/full test device")
+@pytest.mark.parametrize("schema", [False, True])
+def test_printout_reports_write_failure(tmp_path, schema):
+  source = tmp_path / "values.sdds"
+  run("sddsmakedataset", source, "-column=x,type=long", "-data=1,2")
+  output = tmp_path / "report.csv" if schema else "/dev/full"
+  options = ["-spreadsheet=csv,schfile=/dev/full"] if schema else []
+  result = run("sddsprintout", source, output, "-columns=x", *options, check=False)
+  assert result.returncode > 0
+  assert "write" in result.stderr.lower()
+
+
 @pytest.mark.parametrize("suffix,compress", [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)])
 @pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
 @pytest.mark.parametrize("partial", [1, 3, 4, 11])
@@ -190,6 +202,19 @@ def test_append_keeps_byte_order_of_non_native_file(tmp_path, mode, pages):
   assert stream(swapped, "-npages", "-noquotes")[0] == str(pages)
 
 
+@pytest.mark.parametrize("mode", ["-append", "-append=merge"])
+@pytest.mark.parametrize("endian,order,override", [("little", "<", "big"), ("big", ">", "little")])
+def test_append_ignores_conflicting_output_byte_order(tmp_path, monkeypatch, mode, endian, order, override):
+  source = tmp_path / "existing.sdds"
+  header = (f"SDDS1\n!# {endian}-endian\n&column name=x, type=long &end\n"
+            "&data mode=binary &end\n").encode()
+  source.write_bytes(header + struct.pack(order + "iii", 2, 1, 2))
+  monkeypatch.setenv("SDDS_OUTPUT_ENDIANESS", override)
+  run("sddsmakedataset", source, mode, "-column=x,type=long", "-data=3")
+  expected = (2, 1, 2, 1, 3) if mode == "-append" else (3, 1, 2, 3)
+  assert source.read_bytes() == header + struct.pack(order + "i" * len(expected), *expected)
+
+
 @pytest.mark.parametrize("fit_range", [None, "-fitRange=-5,5"])
 def test_lorentzian_fit_column_follows_curve(tmp_path, fit_range):
   """F-035: with -fitRange the fit column used freed, filtered abscissa values."""
@@ -213,6 +238,15 @@ TRUNCATED_INPUT_PROGRAMS = {
   "sddsoutlier": ["-columns=y", "-stDevLimit=100"],
   "sddssmooth": ["-columns=y"],
   "sddslorentzianfit": ["-columns=x,y"],
+  "sddsbreak": ["-rowlimit=400"],
+}
+
+TRUNCATED_SEPARATE_OUTPUT = {
+  **TRUNCATED_INPUT_PROGRAMS,
+  "sddsinterp": ["-columns=x,y", "-atValues=1,2"],
+  "sddsfdfilter": ["-columns=x,y", "-lowpass=start=1,end=2"],
+  "sddscombine": [],
+  "sddsderef": ["-constant=z,columnSource=y,2"],
 }
 
 
@@ -231,14 +265,38 @@ def truncated_pages(tmp_path):
   return truncated
 
 
-@pytest.mark.parametrize("program", sorted(TRUNCATED_INPUT_PROGRAMS))
+@pytest.mark.parametrize("program", sorted(TRUNCATED_SEPARATE_OUTPUT))
 @pytest.mark.parametrize("suffix", ["", ".gz"])
 def test_truncated_input_keeps_complete_output_pages(tmp_path, truncated_pages, program, suffix):
   """F-002: a read error still fails, but the pages already written stay readable."""
   output = tmp_path / f"out.sdds{suffix}"
-  result = run(program, truncated_pages, output, *TRUNCATED_INPUT_PROGRAMS[program], check=False)
+  result = run(program, truncated_pages, output, *TRUNCATED_SEPARATE_OUTPUT[program], check=False)
+  assert result.returncode == 1, result.stderr
+  assert result.stderr
+  assert stream(output, "-npages", "-noquotes")[0] == "3"
+
+
+def test_threaded_combine_finalizes_output_on_read_error(tmp_path, truncated_pages):
+  output = tmp_path / "out.sdds.gz"
+  result = run("sddscombine", truncated_pages, truncated_pages, output, "-threads=2", check=False)
   assert result.returncode == 1, result.stderr
   assert stream(output, "-npages", "-noquotes")[0] == "3"
+
+
+@pytest.mark.parametrize("program,args", [("sddscollapse", []), ("sddshist2d", ["-columns=x,y"])])
+def test_aggregate_read_error_closes_compressed_stream(tmp_path, truncated_pages, program, args):
+  output = tmp_path / "out.sdds.gz"
+  result = run(program, truncated_pages, output, *args, check=False)
+  assert result.returncode == 1, result.stderr
+  assert gzip.decompress(output.read_bytes()).startswith(b"SDDS")
+
+
+def test_matrixop_does_not_replace_truncated_input(tmp_path, truncated_pages):
+  before = truncated_pages.read_bytes()
+  result = run("sddsmatrixop", truncated_pages, "-transpose", check=False)
+  assert result.returncode == 1, result.stderr
+  assert truncated_pages.read_bytes() == before
+  assert not Path(str(truncated_pages) + "~").exists()
 
 
 @pytest.mark.parametrize("program", sorted(TRUNCATED_INPUT_PROGRAMS))

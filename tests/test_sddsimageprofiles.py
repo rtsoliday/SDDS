@@ -111,6 +111,38 @@ def test_profile_types(profile_type, expected, tmp_path):
   data = read_sdds(output)
   assert data == expected
 
+
+@pytest.mark.skipif(not SDDSIMAGEPROFILES.exists(), reason="sddsimageprofiles not built")
+def test_in_place_profile(tmp_path):
+  image = tmp_path / "image.sdds"
+  write_image(image)
+  original = image.read_bytes()
+  subprocess.run([str(SDDSIMAGEPROFILES), str(image), "-columnPrefix=I", "-profileType=x"], check=True)
+  assert Path(str(image) + "~").read_bytes() == original
+  assert read_sdds(image) == [[1, 3], [2, 6], [3, 9]]
+
+
+@pytest.mark.skipif(not SDDSIMAGEPROFILES.exists(), reason="sddsimageprofiles not built")
+@pytest.mark.parametrize("second_page", ["2\n1 2 3\n", "2\n1 2 3\n4 5 6\n"], ids=["truncated", "complete"])
+def test_in_place_profile_rejects_second_page(tmp_path, second_page):
+  image = tmp_path / "image.sdds"
+  image.write_text(IMAGE_DATA + second_page)
+  original = image.read_bytes()
+  result = subprocess.run([str(SDDSIMAGEPROFILES), str(image), "-columnPrefix=I"], capture_output=True)
+  assert result.returncode > 0
+  assert result.stderr
+  assert image.read_bytes() == original
+  assert list(tmp_path.iterdir()) == [image]
+
+
+@pytest.mark.skipif(not SDDSIMAGEPROFILES.exists(), reason="sddsimageprofiles not built")
+def test_separate_profile_uses_first_page(tmp_path):
+  image, output = tmp_path / "image.sdds", tmp_path / "out.sdds"
+  image.write_text(IMAGE_DATA + "1\n4 5 6\n")
+  subprocess.run([str(SDDSIMAGEPROFILES), str(image), str(output), "-columnPrefix=I"], check=True)
+  assert read_sdds(output) == [[1, 3], [2, 6], [3, 9]]
+
+
 @pytest.mark.skipif(not SDDSIMAGEPROFILES.exists(), reason="sddsimageprofiles not built")
 @pytest.mark.parametrize(
   "method,expected",

@@ -80,6 +80,7 @@ char *USAGE =
   "  -pipe=[input][,output]                                     Specify input and/or output via pipe.\n"
   "  -columnPrefix=<prefix>                                     Set the column prefix.\n"
   "  -profileType={x|y}                                         Choose profile type: 'x' or 'y'.\n"
+  "  In-place output requires a single image page and saves the original with a trailing ~.\n"
   "  -method={centerLine|integrated|averaged|peak}              Select the method for profile analysis.\n"
   "  -background=<filename>                                     Specify a background image file.\n"
   "  -background=auto[,halfwidth=<value>][,keepNegative]        Estimate background from the image, subtract it\n"
@@ -123,7 +124,7 @@ int64_t xCenterLine(IMAGE_DATA *data, int32_t *type, long *colIndex, int64_t x1,
 long yCenterLine(IMAGE_DATA *data, int32_t *type, long *colIndex, int64_t x1, int64_t x2, long y1, long y2);
 
 int64_t GetData(SDDS_DATASET *SDDS_orig, char *input, IMAGE_DATA **data, int32_t **type, long **colIndex,
-                double **colIndex2, char *colPrefix, long *validColumns);
+                double **colIndex2, char *colPrefix, long *validColumns, long requireSinglePage);
 
 double getImageValue(const IMAGE_DATA *data, int32_t type, int64_t row);
 
@@ -249,7 +250,7 @@ int main(int argc, char **argv) {
   processFilenames("sddsimageprofiles", &input, &output, pipeFlags, noWarnings, &tmpfile_used);
 
   /* Read in the image file */
-  rows = GetData(&SDDS_orig, input, &data, &type, &colIndex, &colIndex2, colPrefix, &validColumns);
+  rows = GetData(&SDDS_orig, input, &data, &type, &colIndex, &colIndex2, colPrefix, &validColumns, tmpfile_used);
 
   if (rows < 0) {
     fprintf(stderr, "error: no rows in image file\n");
@@ -258,7 +259,7 @@ int main(int argc, char **argv) {
 
   if (background != NULL) {
     /* Read in the background image file */
-    bg_rows = GetData(&SDDS_bg, background, &bg_data, &bg_type, &bg_colIndex, &bg_colIndex2, colPrefix, &bg_validColumns);
+    bg_rows = GetData(&SDDS_bg, background, &bg_data, &bg_type, &bg_colIndex, &bg_colIndex2, colPrefix, &bg_validColumns, 0);
     if (rows != bg_rows) {
       fprintf(stderr, "error: background has a different number of rows\n");
       exit(EXIT_FAILURE);
@@ -380,6 +381,8 @@ int main(int argc, char **argv) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     exit(EXIT_FAILURE);
   }
+  if (tmpfile_used && !replaceFileAndBackUp(input, output))
+    return EXIT_FAILURE;
 
   for (i = 0; i < validColumns; i++) {
     switch (type[colIndex[i]]) {
@@ -1283,7 +1286,7 @@ long yCenterLine(IMAGE_DATA *data, int32_t *type, long *colIndex, int64_t x1, in
 }
 
 int64_t GetData(SDDS_DATASET *SDDS_orig, char *input, IMAGE_DATA **data, int32_t **type, long **colIndex,
-                double **colIndex2, char *colPrefix, long *validColumns) {
+                double **colIndex2, char *colPrefix, long *validColumns, long requireSinglePage) {
   int64_t rows;
   long i, j, temp;
   double temp2;
@@ -1358,6 +1361,19 @@ int64_t GetData(SDDS_DATASET *SDDS_orig, char *input, IMAGE_DATA **data, int32_t
     }
     (*colIndex)[*validColumns] = i;
     *validColumns += 1;
+  }
+
+  /* Only replace the original if the first image is followed by clean EOF. */
+  if (requireSinglePage) {
+    int32_t nextPage = SDDS_ReadPage(SDDS_orig);
+    if (nextPage != -1) {
+      if (nextPage == 0)
+        SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+      else
+        fprintf(stderr, "In-place output requires a single image page. Specify a separate output file for the first page.\n");
+      SDDS_Terminate(SDDS_orig);
+      exit(EXIT_FAILURE);
+    }
   }
 
   if (SDDS_Terminate(SDDS_orig) != 1) {

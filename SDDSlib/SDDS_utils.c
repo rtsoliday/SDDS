@@ -25,6 +25,7 @@
 #include "mdb.h"
 #include "mdb_thread.h"
 #include <ctype.h>
+#include <stdarg.h>
 #if !defined(_WIN32)
 #  include <unistd.h>
 #endif
@@ -65,7 +66,7 @@ int lockf(int filedes, int function, off_t size);
  * @see SDDS_SetError
  */
 int32_t SDDS_PrintTypedValue(void *data, int64_t index, int32_t type, char *format, FILE *fp, uint32_t mode) {
-  char buffer[SDDS_PRINT_BUFLEN], *s;
+  char buffer[SDDS_PRINT_BUFLEN];
 
   if (!data) {
     SDDS_SetError("Unable to print value--data pointer is NULL (SDDS_PrintTypedValue)");
@@ -108,11 +109,6 @@ int32_t SDDS_PrintTypedValue(void *data, int64_t index, int32_t type, char *form
     }
     break;
   case SDDS_STRING:
-    s = *((char **)data + index);
-    if ((int32_t)strlen(s) > SDDS_PRINT_BUFLEN - 3) {
-      SDDS_SetError("Buffer size overflow (SDDS_PrintTypedValue)");
-      return 0;
-    }
     if (!SDDS_SprintTypedValue(data, index, type, format, buffer, mode))
       return 0;
     fputs(buffer, fp);
@@ -147,7 +143,7 @@ int32_t SDDS_PrintTypedValue(void *data, int64_t index, int32_t type, char *form
  *                     - `SDDS_CHARACTER`
  *                     - `SDDS_STRING`
  * @param[in]  format  (Optional) NULL-terminated string specifying a `printf` format. If `NULL`, a default format is used based on the data type.
- * @param[out] buffer  Pointer to a character array where the formatted string will be stored.
+ * @param[out] buffer  Caller-provided space for the formatted string and terminator, up to SDDS_PRINT_BUFLEN bytes.
  * @param[in]  mode    Flags controlling the formatting behavior. Valid values are:
  *                     - `0`: Default behavior.
  *                     - `SDDS_PRINT_NOQUOTES`: When formatting strings, do not enclose them in quotes.
@@ -163,38 +159,70 @@ int32_t SDDS_SprintTypedValue(void *data, int64_t index, int32_t type, const cha
   return SDDS_SprintTypedValueFactor(data, index, type, format, buffer, mode, 1.0);
 }
 
+/** @brief Allocate a full parameter value or plot label, including any padding. */
+char *SDDS_AllocateFormattedString(const char *format, ...) {
+  va_list args;
+  int length, written;
+  char *result;
+
+  va_start(args, format);
+  length = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  if (length < 0 || !(result = SDDS_Malloc((size_t)length + 1))) {
+    SDDS_SetError("Unable to allocate formatted string (SDDS_AllocateFormattedString)");
+    return NULL;
+  }
+  va_start(args, format);
+  written = vsnprintf(result, (size_t)length + 1, format, args);
+  va_end(args);
+  if (written != length) {
+    free(result);
+    SDDS_SetError("Unable to format string (SDDS_AllocateFormattedString)");
+    return NULL;
+  }
+  return result;
+}
+
+/** @brief Report truncation instead of treating a partial value as valid. */
+static int32_t checkPrintLength(int length) {
+  if (length < 0 || length >= SDDS_PRINT_BUFLEN) {
+    SDDS_SetError("Unable to format value in print buffer (SDDS_SprintTypedValue)");
+    return 0;
+  }
+  return 1;
+}
+
 /** @brief Print one unscaled integer value with its own printf conversion. */
 static int32_t sprintUnscaledInteger(void *data, int64_t index, int32_t type, const char *format, char *buffer) {
+  int length;
   switch (type) {
   case SDDS_SHORT:
-    sprintf(buffer, format ? format : "%hd", *((short *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%hd", *((short *)data + index));
     break;
   case SDDS_USHORT:
-    sprintf(buffer, format ? format : "%hu", *((unsigned short *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%hu", *((unsigned short *)data + index));
     break;
   case SDDS_LONG:
-    sprintf(buffer, format ? format : "%" PRId32, *((int32_t *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRId32, *((int32_t *)data + index));
     break;
   case SDDS_ULONG:
-    sprintf(buffer, format ? format : "%" PRIu32, *((uint32_t *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRIu32, *((uint32_t *)data + index));
     break;
   case SDDS_LONG64:
-    sprintf(buffer, format ? format : "%" PRId64, *((int64_t *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRId64, *((int64_t *)data + index));
     break;
   case SDDS_ULONG64:
-    sprintf(buffer, format ? format : "%" PRIu64, *((uint64_t *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRIu64, *((uint64_t *)data + index));
     break;
   default:
     SDDS_SetError("Unable to print value--not an integer type (SDDS_SprintTypedValue)");
     return (0);
   }
-  return (1);
+  return checkPrintLength(length);
 }
 
 /**
- * @brief Reallocates memory to a new size and zero-initializes the additional space.
- *
- * This function extends the standard `realloc` functionality by zero-initializing any newly allocated memory beyond the original size. It ensures that memory is consistently reallocated and initialized across different build configurations.
+ * @brief Format a typed value with an optional scale factor.
  *
  * @param[in]  data    Pointer to the base address of the data array containing the value to be formatted.
  * @param[in]  index   The index of the item within the data array to be formatted.
@@ -209,7 +237,7 @@ static int32_t sprintUnscaledInteger(void *data, int64_t index, int32_t type, co
  *                     - `SDDS_CHARACTER`
  *                     - `SDDS_STRING`
  * @param[in]  format  (Optional) NULL-terminated string specifying a `printf` format. If `NULL`, a default format is used based on the data type.
- * @param[out] buffer  Pointer to a character array where the formatted string will be stored.
+ * @param[out] buffer  Caller-provided space for the formatted string and terminator, up to SDDS_PRINT_BUFLEN bytes.
  * @param[in]  mode    Flags controlling the formatting behavior. Valid values are:
  *                     - `0`: Default behavior.
  *                     - `SDDS_PRINT_NOQUOTES`: When formatting strings, do not enclose them in quotes.
@@ -223,8 +251,7 @@ static int32_t sprintUnscaledInteger(void *data, int64_t index, int32_t type, co
  * @see SDDS_SetError
  */
 int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, const char *format, char *buffer, uint32_t mode, double factor) {
-  char buffer2[SDDS_PRINT_BUFLEN], *s;
-  short printed;
+  int length;
 
   if (!data) {
     SDDS_SetError("Unable to print value--data pointer is NULL (SDDS_SprintTypedValueFactor)");
@@ -251,39 +278,42 @@ int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, con
   }
   switch (type) {
   case SDDS_SHORT:
-    sprintf(buffer, format ? format : "%hd", (short)(*((short *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%hd", (short)(*((short *)data + index) * (factor)));
     break;
   case SDDS_USHORT:
-    sprintf(buffer, format ? format : "%hu", (unsigned short)(*((unsigned short *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%hu", (unsigned short)(*((unsigned short *)data + index) * (factor)));
     break;
   case SDDS_LONG:
-    sprintf(buffer, format ? format : "%" PRId32, (int32_t)(*((int32_t *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRId32, (int32_t)(*((int32_t *)data + index) * (factor)));
     break;
   case SDDS_ULONG:
-    sprintf(buffer, format ? format : "%" PRIu32, (uint32_t)(*((uint32_t *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRIu32, (uint32_t)(*((uint32_t *)data + index) * (factor)));
     break;
   case SDDS_LONG64:
-    sprintf(buffer, format ? format : "%" PRId64, (int64_t)(*((int64_t *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRId64, (int64_t)(*((int64_t *)data + index) * (factor)));
     break;
   case SDDS_ULONG64:
-    sprintf(buffer, format ? format : "%" PRIu64, (uint64_t)(*((uint64_t *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%" PRIu64, (uint64_t)(*((uint64_t *)data + index) * (factor)));
     break;
   case SDDS_FLOAT:
-    sprintf(buffer, format ? format : "%15.8e", (float)(*((float *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%15.8e", (float)(*((float *)data + index) * (factor)));
     break;
   case SDDS_DOUBLE:
-    sprintf(buffer, format ? format : "%21.15e", (double)(*((double *)data + index) * (factor)));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%21.15e", (double)(*((double *)data + index) * (factor)));
     break;
   case SDDS_LONGDOUBLE:
     if (LDBL_DIG == 18) {
-      sprintf(buffer, format ? format : "%21.18Le", (long double)(*((long double *)data + index) * (factor)));
+      length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%21.18Le", (long double)(*((long double *)data + index) * (factor)));
     } else {
-      sprintf(buffer, format ? format : "%21.15Le", (long double)(*((long double *)data + index) * (factor)));
+      length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%21.15Le", (long double)(*((long double *)data + index) * (factor)));
     }
     break;
-  case SDDS_STRING:
-    s = *((char **)data + index);
-    if ((int32_t)strlen(s) > SDDS_PRINT_BUFLEN - 3) {
+  case SDDS_STRING: {
+    char quoted[SDDS_PRINT_BUFLEN];
+    char *s = *((char **)data + index);
+    if (!s)
+      s = "";
+    if (strlen(s) > sizeof(quoted) - 3) {
       SDDS_SetError("Buffer size overflow (SDDS_SprintTypedValue)");
       return (0);
     }
@@ -292,38 +322,41 @@ int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, con
       return (0);
     }
     if (!(mode & SDDS_PRINT_NOQUOTES)) {
-      printed = 0;
-      if (!s || SDDS_StringIsBlank(s))
-        sprintf(buffer, "\"\"");
-      else if (strchr(s, '"')) {
-        strcpy(buffer2, s);
-        SDDS_EscapeQuotes(buffer2, '"');
-        if (SDDS_HasWhitespace(buffer2))
-          sprintf(buffer, "\"%s\"", buffer2);
-        else
-          strcpy(buffer, buffer2);
-      } else if (SDDS_HasWhitespace(s))
-        sprintf(buffer, "\"%s\"", s);
-      else {
-        sprintf(buffer, format ? format : "%s", s);
-        printed = 1;
+      if (SDDS_StringIsBlank(s))
+        s = "\"\"";
+      else if (SDDS_HasWhitespace(s) || strchr(s, '"')) {
+        int wrap = SDDS_HasWhitespace(s);
+        size_t used = 0;
+        const char *p;
+        if (wrap)
+          quoted[used++] = '"';
+        for (p = s; *p; p++) {
+          int escape = *p == '"' && (p == s || p[-1] != '\\');
+          if (used + escape + 1 + wrap >= sizeof(quoted)) {
+            SDDS_SetError("Buffer size overflow (SDDS_SprintTypedValue)");
+            return 0;
+          }
+          if (escape)
+            quoted[used++] = '\\';
+          quoted[used++] = *p;
+        }
+        if (wrap)
+          quoted[used++] = '"';
+        quoted[used] = 0;
+        s = quoted;
       }
-      if (!printed) {
-        sprintf(buffer2, format ? format : "%s", buffer);
-        strcpy(buffer, buffer2);
-      }
-    } else {
-      sprintf(buffer, format ? format : "%s", s);
     }
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%s", s);
     break;
+  }
   case SDDS_CHARACTER:
-    sprintf(buffer, format ? format : "%c", *((char *)data + index));
+    length = snprintf(buffer, SDDS_PRINT_BUFLEN, format ? format : "%c", *((char *)data + index));
     break;
   default:
     SDDS_SetError("Unable to print value--unknown data type (SDDS_SprintTypedValue)");
     return (0);
   }
-  return (1);
+  return checkPrintLength(length);
 }
 
 /* The error stack keeps at most this many entries per thread.  A caller that never
@@ -703,7 +736,7 @@ uint32_t SDDS_SetAutoCheckMode(uint32_t newMode) {
 int32_t SDDS_CheckDataset(SDDS_DATASET *SDDS_dataset, const char *caller) {
   char buffer[100];
   if (!SDDS_dataset) {
-    sprintf(buffer, "NULL SDDS_DATASET pointer passed to %s", caller);
+    snprintf(buffer, sizeof(buffer), "NULL SDDS_DATASET pointer passed to %s", caller);
     SDDS_SetError(buffer);
     return (0);
   }
@@ -731,18 +764,18 @@ int32_t SDDS_CheckTabularData(SDDS_DATASET *SDDS_dataset, const char *caller) {
   if (!(SDDS_GetLockedAutoCheckMode() & TABULAR_DATA_CHECKS))
     return 1;
   if (SDDS_dataset->layout.n_columns && (!SDDS_dataset->row_flag || !SDDS_dataset->data)) {
-    sprintf(buffer, "tabular data is invalid in %s (columns but no row flags or data array)", caller);
+    snprintf(buffer, sizeof(buffer), "tabular data is invalid in %s (columns but no row flags or data array)", caller);
     SDDS_SetError(buffer);
     return (0);
   }
   if (SDDS_dataset->layout.n_columns == 0 && SDDS_dataset->n_rows) {
-    sprintf(buffer, "tabular data is invalid in %s (no columns present but nonzero row count)", caller);
+    snprintf(buffer, sizeof(buffer), "tabular data is invalid in %s (no columns present but nonzero row count)", caller);
     SDDS_SetError(buffer);
     return (0);
   }
   for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
     if (!SDDS_dataset->data[i]) {
-      sprintf(buffer, "tabular data is invalid in %s (null data pointer for column %" PRId64 ")", caller, i);
+      snprintf(buffer, sizeof(buffer), "tabular data is invalid in %s (null data pointer for column %" PRId64 ")", caller, i);
       SDDS_SetError(buffer);
       return (0);
     }
@@ -3169,19 +3202,19 @@ void *SDDS_MakePointerArrayRecursively(void *data, int32_t size, int32_t dimensi
 
   depth += 1;
   if (!data) {
-    sprintf(s, "Unable to make pointer array--NULL data array (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
+    snprintf(s, sizeof(s), "Unable to make pointer array--NULL data array (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
     SDDS_SetError(s);
     depth -= 1;
     return (NULL);
   }
   if (!dimension || !dimensions) {
-    sprintf(s, "Unable to make pointer array--NULL or zero-length dimension array (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
+    snprintf(s, sizeof(s), "Unable to make pointer array--NULL or zero-length dimension array (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
     SDDS_SetError(s);
     depth -= 1;
     return (NULL);
   }
   if (size <= 0) {
-    sprintf(s, "Unable to make pointer array--invalid data size (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
+    snprintf(s, sizeof(s), "Unable to make pointer array--invalid data size (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
     SDDS_SetError(s);
     depth -= 1;
     return (NULL);
@@ -3194,7 +3227,7 @@ void *SDDS_MakePointerArrayRecursively(void *data, int32_t size, int32_t dimensi
   for (i = 0; i < dimensions - 1; i++)
     elements *= dimension[i];
   if (!(pointer = (void **)SDDS_Malloc(sizeof(void *) * elements))) {
-    sprintf(s, "Unable to make pointer array--allocation failure (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
+    snprintf(s, sizeof(s), "Unable to make pointer array--allocation failure (SDDS_MakePointerArrayRecursively, recursion %" PRId32 ")", depth);
     SDDS_SetError(s);
     depth -= 1;
     return (NULL);
@@ -3599,12 +3632,12 @@ int32_t SDDS_LockFile(FILE *fp, const char *filename, const char *caller) {
 #if defined(F_TEST) && ALLOW_FILE_LOCKING
   char s[1024];
   if (lockf(fileno(fp), F_TEST, 0) == -1) {
-    sprintf(s, "Unable to access file %s--file is locked (%s)", filename, caller);
+    snprintf(s, sizeof(s), "Unable to access file %s--file is locked (%s)", filename, caller);
     SDDS_SetError(s);
     return 0;
   }
   if (lockf(fileno(fp), F_TLOCK, 0) == -1) {
-    sprintf(s, "Unable to establish lock on file %s (%s)", filename, caller);
+    snprintf(s, sizeof(s), "Unable to establish lock on file %s (%s)", filename, caller);
     SDDS_SetError(s);
     return 0;
   }
@@ -3658,7 +3691,7 @@ int32_t SDDS_BreakIntoLockedFile(char *filename) {
 
   /* find a temporary file name that is not already in use */
   for (i = 1000; i < 1020; i++) {
-    sprintf(buffer, "%s.bl%d", filename, i);
+    snprintf(buffer, sizeof(buffer), "%s.bl%d", filename, i);
     if ((fp = fopen(buffer, "r"))) {
       fclose(fp);
     } else {
@@ -3675,14 +3708,14 @@ int32_t SDDS_BreakIntoLockedFile(char *filename) {
 
   /* copy the original file to the temp file name and preserve the attributes */
   /* the temp file name has to be in the same directory to preserve ACL settings */
-  sprintf(buffer, "cp -p %s %s.bl%d", filename, filename, j);
+  snprintf(buffer, sizeof(buffer), "cp -p %s %s.bl%d", filename, filename, j);
   if (system(buffer) == -1) {
     fprintf(stderr, "Unable to break into locked file\n");
     return (1);
   }
 
   /* move the temp file on top of the original file */
-  sprintf(buffer, "mv -f %s.bl%d %s", filename, j, filename);
+  snprintf(buffer, sizeof(buffer), "mv -f %s.bl%d %s", filename, j, filename);
   if (system(buffer) == -1) {
     fprintf(stderr, "Unable to break into locked file\n");
     return (1);
@@ -5268,7 +5301,7 @@ int32_t SDDS_CheckDatasetStructureSize(int32_t size) {
   char buffer[100];
   if (size != sizeof(SDDS_DATASET)) {
     SDDS_SetError("passed size is not equal to expected size for SDDS_DATASET structure");
-    sprintf(buffer, "Passed size is %" PRId32 ", library size is %" PRId32 "\n", size, (int32_t)sizeof(SDDS_DATASET));
+    snprintf(buffer, sizeof(buffer), "Passed size is %" PRId32 ", library size is %" PRId32 "\n", size, (int32_t)sizeof(SDDS_DATASET));
     SDDS_SetError(buffer);
     return 0;
   }

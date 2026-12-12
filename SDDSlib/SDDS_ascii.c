@@ -1714,7 +1714,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         /* ran out of data for no_row_counts=1 */
         break;
       if (layout->data_mode.lines_per_row != 0 && lineCount != layout->data_mode.lines_per_row) {
-        sprintf(s, "Unable to read page--line layout error at line %" PRId64 " of page %" PRId32 " (SDDS_ReadAsciiPage)", j + 1, SDDS_dataset->page_number);
+        snprintf(s, sizeof(s), "Unable to read page--line layout error at line %" PRId64 " of page %" PRId32 " (SDDS_ReadAsciiPage)", j + 1, SDDS_dataset->page_number);
         SDDS_SetError(s);
         /* data ends prematurely, which is an error that may be recoverable */
 #if defined(zLib)

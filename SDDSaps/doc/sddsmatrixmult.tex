@@ -9,6 +9,9 @@ sddsmatrixmult response correctorChange bpmExpectedChange
     sddsmatrixmult [-pipe=[input][,output]] [file1] file2 [output] [-commute] [-reuse] [-threads=number] [-verbose] [-ascii]
     \end{verbatim}
   \item \textbf{files:} The first file (\emph{file1}) is the SDDS file for the left-hand matrix of the product. The second file (\emph{file2}) is the SDDS file for the right-hand matrix. The third file contains the product matrix data.
+    Both inputs must contain at least one page, even with \verb|-reuse|.
+    In-place output replaces \emph{file1} and saves the original as \verb|file1~|.
+    The \verb|-commute| option reverses the multiplication order and leaves the output destination unchanged.
   \item \textbf{switches:}
     \begin{itemize}
       \item \verb|-pipe[=input][,output]| --- The standard SDDS Toolkit pipe option.

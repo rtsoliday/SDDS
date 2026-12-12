@@ -2607,11 +2607,9 @@ void writeLayout(BufferedStream &stream, Layout &layout, const WriterOptions &op
     data += resolvedOrder(layout.data.byteOrder) == ByteOrder::Big ? "endian=big, " : "endian=little, ";
     if (layout.data.majorOrder == MajorOrder::Column) data += "column_major_order=1, ";
   }
-  if (layout.data.additionalHeaderLines)
-    data += "additional_header_lines=" + std::to_string(layout.data.additionalHeaderLines) + ", ";
+  // Readers discard extra header text. As in SDDS_CopyLayout, don't advertise
+  // lines we can't reproduce. Comment placeholders make C skip real data.
   stream.write(data + "&end\n");
-  for (std::int32_t i = 0; i < layout.data.additionalHeaderLines; ++i)
-    stream.write("! additional SDDS header line\n");
 }
 
 void validatePage(const Page &page, const Layout &layout) {

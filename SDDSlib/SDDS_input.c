@@ -98,7 +98,7 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
     return (0);
 
   if (!SDDS_ZeroMemory((void *)SDDS_dataset, sizeof(SDDS_DATASET))) {
-    sprintf(s, "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeInput)", filename);
+    snprintf(s, sizeof(s), "Unable to initialize input for file %s--can't zero SDDS_DATASET structure (SDDS_InitializeInput)", filename);
     SDDS_SetError(s);
     return (0);
   }
@@ -108,14 +108,14 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
   if (!filename)
     SDDS_dataset->layout.filename = NULL;
   else if (!SDDS_CopyString(&SDDS_dataset->layout.filename, filename)) {
-    sprintf(s, "Memory allocation failure initializing file \"%s\" (SDDS_InitializeInput)", filename);
+    snprintf(s, sizeof(s), "Memory allocation failure initializing file \"%s\" (SDDS_InitializeInput)", filename);
     SDDS_SetError(s);
     return (0);
   }
   if (!filename) {
 #if defined(_WIN32)
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
-      sprintf(s, "unable to set stdin to binary mode");
+      snprintf(s, sizeof(s), "unable to set stdin to binary mode");
       SDDS_SetError(s);
       return 0;
     }
@@ -128,14 +128,14 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
       if ((extension = strrchr(filename, '.')) && ((strcmp(extension, ".lzma") == 0) || (strcmp(extension, ".xz") == 0))) {
         SDDS_dataset->layout.lzmaFile = 1;
         if (!(SDDS_dataset->layout.lzmafp = UnpackLZMAOpen(filename))) {
-          sprintf(s, "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
+          snprintf(s, sizeof(s), "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
           SDDS_SetError(s);
           return (0);
         }
         SDDS_dataset->layout.fp = SDDS_dataset->layout.lzmafp->fp;
       } else {
         if (!(SDDS_dataset->layout.fp = UnpackFopen(filename, UNPACK_REQUIRE_SDDS | UNPACK_USE_PIPE, &SDDS_dataset->layout.popenUsed, NULL))) {
-          sprintf(s, "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
+          snprintf(s, sizeof(s), "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
           SDDS_SetError(s);
           return (0);
         }
@@ -144,7 +144,7 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
     } else {
       SDDS_dataset->layout.gzipFile = 1;
       if (!(SDDS_dataset->layout.gzfp = gzopen(filename, "rb"))) {
-        sprintf(s, "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
+        snprintf(s, sizeof(s), "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
         SDDS_SetError(s);
         return (0);
       }
@@ -1570,13 +1570,18 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
   fp = SDDS_dataset->layout.fp;
 #if defined(zLib)
   if (SDDS_dataset->layout.gzipFile) {
-    if (SDDS_dataset->layout.gzfp && layout->filename) {
+    if (SDDS_dataset->layout.gzfp) {
       if ((SDDS_dataset->writing_page) && (SDDS_dataset->layout.data_mode.fixed_row_count)) {
         if (!SDDS_UpdateRowCount(SDDS_dataset))
           success = 0;
       }
       if (gzclose(SDDS_dataset->layout.gzfp) != Z_OK) {
         SDDS_SetError("Unable to close gzip stream (SDDS_Terminate)");
+        success = 0;
+      }
+      /* gzopen inputs have no separate FILE. Output and copy streams do. */
+      if (fp && fclose(fp) != 0) {
+        SDDS_SetError("Unable to close gzip file (SDDS_Terminate)");
         success = 0;
       }
     }
@@ -1826,7 +1831,6 @@ int32_t SDDS_UpdateRowCount(SDDS_DATASET *SDDS_dataset) {
   SDDS_FILEBUFFER *fBuffer;
   int64_t offset, rows;
   int32_t rows32;
-  char *outputEndianess = NULL;
 
   if ((SDDS_dataset->layout.gzipFile) || (SDDS_dataset->layout.lzmaFile))
     return (1);
@@ -1858,14 +1862,8 @@ int32_t SDDS_UpdateRowCount(SDDS_DATASET *SDDS_dataset) {
       return (0);
     }
     rows32 = (int32_t)rows;
-    if (SDDS_dataset->layout.version == 6) {
-      if (SDDS_dataset->layout.byteOrderDeclared &&
-          ((SDDS_dataset->layout.byteOrderDeclared == SDDS_BIGENDIAN) != SDDS_IsBigEndianMachine()))
-        SDDS_SwapLong(&rows32);
-    } else if ((outputEndianess = getenv("SDDS_OUTPUT_ENDIANESS"))) {
-      if (((strncmp(outputEndianess, "big", 3) == 0) && (SDDS_IsBigEndianMachine() == 0)) || ((strncmp(outputEndianess, "little", 6) == 0) && (SDDS_IsBigEndianMachine() == 1)))
-        SDDS_SwapLong(&rows32);
-    }
+    if (SDDS_ShouldSwapOutput(&SDDS_dataset->layout))
+      SDDS_SwapLong(&rows32);
     if (fwrite(&rows32, sizeof(rows32), 1, fp) != 1) {
       SDDS_SetError("Unable to update page--failure writing number of rows (SDDS_UpdateRowCount)");
       return (0);
@@ -1914,10 +1912,11 @@ int32_t SDDS_InitializeInputFromSearchPath(SDDS_DATASET *SDDSin, char *file) {
   int32_t value;
   if (!(filename = findFileInSearchPath(file))) {
     char *s;
-    if (!(s = SDDS_Malloc(sizeof(*s) * (strlen(file) + 100))))
+    size_t size = strlen(file) + 100;
+    if (!(s = SDDS_Malloc(size)))
       SDDS_SetError("file does not exist in search path (InitializeInputFromSearchPath)");
     else {
-      sprintf(s, "file %s does not exist in search path (InitializeInputFromSearchPath)", file);
+      snprintf(s, size, "file %s does not exist in search path (InitializeInputFromSearchPath)", file);
       SDDS_SetError(s);
       free(s);
     }

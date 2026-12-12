@@ -195,12 +195,12 @@ int main(int argc, char **argv) {
       SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
   }
   if (code == 0)
-    SDDS_PrintErrors(stderr, SDDS_EXIT_PrintErrors | SDDS_VERBOSE_PrintErrors);
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
   if (!SDDS_Terminate(&inSet) || !SDDS_Terminate(&outSet)) {
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
     exit(EXIT_FAILURE);
   }
-  return EXIT_SUCCESS;
+  return code == 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 void setupOutputFile(SDDS_DATASET *outSet, char *output, SDDS_DATASET *inSet, char *input, DEREF_REQUEST *deref, long derefs, short columnMajorOrder) {

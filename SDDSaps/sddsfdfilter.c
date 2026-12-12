@@ -430,10 +430,12 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (readCode == 0)
+    SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
   if (!SDDS_Terminate(&SDDSout) || !SDDS_Terminate(&SDDSin))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
 
-  return EXIT_SUCCESS;
+  return readCode == 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 long applyFilters(double *outputData, double *inputData, double *timeData, int64_t rows, FILTER_STAGE *filterStage, long filterStages) {

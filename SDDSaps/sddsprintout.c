@@ -71,7 +71,7 @@
  * - The `rawCells` qualifier of `-columns` does the same for the cells of the named columns in a LaTeX table.
  * - The `headerGroup` qualifier of `-columns` adds a row of spanning headings to a LaTeX table: consecutive columns
  *   with the same group share one `\multicolumn` heading, printed verbatim.
- * - The `-spreadsheet=csv` option is shorthand for a combination of delimited output options, including `-nolabels`, `quotemark`, and `delimiter`.
+ * - CSV output includes column names unless the nolabels qualifier is given.
  *
  * @copyright
  *   - (c) 2002 The University of Chicago, as Operator of Argonne National Laboratory.
@@ -166,7 +166,7 @@ char *USAGE =
     "             [-noWarnings]\n"
     "             [-enumCodes]\n"
     // Additional explanations
-    "-spreadsheet=csv is the simple way of -spreadsheet=nolabels,quote=\",delimiter=\\, -notitle \n"
+    "-spreadsheet=csv includes column names. Use -spreadsheet=csv,nolabels to omit them.\n"
     "Translation file for LaTeX mode has columns OldName and NewName, and can be used to translate symbols and units.\n"
     "With translate, a LaTeX column header containing $ is printed verbatim; without it, a header containing\n"
     "any of _ ^ { } \\ is set in math mode, and other characters special to TeX are escaped.\n"
@@ -306,6 +306,15 @@ static char *getPrintBuffer(size_t size) {
 #define SPREADSHEET_QUOTEMARK 0x0004U
 #define SPREADSHEET_NOLABELS 0x0008U
 #define SPREADSHEET_CSV 0x0010UL
+
+/** @brief Check both earlier writes and the final flush of a report or schema. */
+static void finishOutput(FILE *fp, const char *filename) {
+  int failed = ferror(fp);
+  if ((fp == stdout ? fflush(fp) : fclose(fp)) != 0 || failed) {
+    fprintf(stderr, "sddsprintout: unable to write %s\n", filename ? filename : "standard output");
+    exit(EXIT_FAILURE);
+  }
+}
 
 int main(int argc, char **argv) {
   SDDS_DATASET SDDS_dataset;
@@ -795,6 +804,7 @@ int main(int argc, char **argv) {
   }
   if (latexFormat & LATEX_COMPLETE)
     fprintf(fpOut, "\\end{document}\n");
+  finishOutput(fpOut, output);
 
   free(printColumn);
   free_scanargs(&s_arg, argc);
@@ -1742,6 +1752,7 @@ void CreateSCHFile(char *output, char *input, unsigned long flags, char *delimit
     printColumn[i].useDefaultFormat = 1;
     fprintf(fp, "Field%ld=%s,%s,00,00,00\n\n", i + 1, printColumn[i].name, SDDS_NUMERIC_TYPE(printColumn[i].type) ? "Float" : "Char");
   }
+  finishOutput(fp, output);
 }
 
 /* LaTeX only: a row of column-group headings above the column names.  Consecutive columns with the

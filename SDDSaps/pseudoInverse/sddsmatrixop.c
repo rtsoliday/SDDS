@@ -632,6 +632,15 @@ void push_matrix(char *fileName, char ***doubleColumnName, int32_t *doubleColumn
     }
   }
 
+  /* Only reuse the last matrix when the file ended cleanly. */
+  if (ipage == 0 || !pages) {
+    if (ipage == 0)
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors);
+    else
+      fprintf(stderr, "No matrix pages in %s\n", fileName ? fileName : "stdin");
+    SDDS_Terminate(&inputPage);
+    exit(EXIT_FAILURE);
+  }
   if (input_pages == 0)
     input_pages = pages;
   else if (pages > input_pages) {
