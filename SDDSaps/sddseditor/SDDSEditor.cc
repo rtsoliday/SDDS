@@ -6228,11 +6228,14 @@ SDDSEditor::SDDSEditor(bool darkPalette, QWidget *parent)
 SDDSEditor::~SDDSEditor() {
   // Stop the plot helpers before destroying the widgets their callbacks use.
   for (QProcess *process : findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly)) {
-    disconnect(process, nullptr, this, nullptr);
     if (process->state() != QProcess::NotRunning) {
+      // The callbacks own the snapshot. Keep it until the viewer closes its
+      // input files, or NFS can leave the temporary directory behind.
+      QSignalBlocker blocker(process);
       process->kill();
       process->waitForFinished();
     }
+    disconnect(process, nullptr, this, nullptr);
     delete process;
   }
   /*

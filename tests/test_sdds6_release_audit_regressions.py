@@ -1,6 +1,10 @@
 """Regressions for the SDDS 6.0.0 release-audit blockers."""
 
+import gzip
+import lzma
+import struct
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +23,100 @@ def run(tool, *args, check=True):
 
 def stream(path, *args):
   return run("sdds2stream", path, *args).stdout.split()
+
+
+@pytest.mark.parametrize("suffix", ["", ".gz", ".xz"])
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="requires the /dev/full test device")
+def test_output_failure_is_reported(tmp_path, suffix):
+  """Buffered writes may fail only when the layout is flushed or the stream closes."""
+  output = tmp_path / f"full.sdds{suffix}"
+  output.symlink_to("/dev/full")
+  result = run("sddsmakedataset", output, "-column=x,type=double", "-data=1,2", "-ascii", check=False)
+  assert result.returncode > 0
+  assert result.stderr
+
+
+@pytest.mark.parametrize("suffix,compress", [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)])
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+@pytest.mark.parametrize("partial", [1, 3, 4, 11])
+def test_partial_binary_row_count_is_not_eof(tmp_path, suffix, compress, endian, order, partial):
+  source = tmp_path / f"partial.sdds{suffix}"
+  header = ("SDDS6\n&column name=x, type=long &end\n"
+            f"&data mode=binary, endian={endian} &end\n").encode()
+  first = struct.pack(order + "ii", 1, 42)
+  second = struct.pack(order + "iqi", -(2**31), 1, 43)
+  source.write_bytes(compress(header + first + second))
+  assert stream(source, "-column=x") == ["42", "43"]
+  damaged = compress(header + first + second[:partial])
+  source.write_bytes(damaged)
+  assert run("sddscheck", source, "-failOnError", check=False).returncode > 0
+  result = run("sddsconvert", source, "-ascii", "-noWarnings", check=False)
+  assert result.returncode > 0
+  assert source.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+@pytest.mark.parametrize("tail", ["count", "first-row", "skipped-row", "extended"])
+def test_merge_checks_the_whole_last_page(tmp_path, endian, order, tail):
+  source = tmp_path / "merge.sdds"
+  header = ("SDDS6\n&column name=x, type=long &end\n"
+            f"&data mode=binary, endian={endian} &end\n").encode()
+  first = struct.pack(order + "ii", 1, 42)
+  second = {"count": b"\x01", "first-row": struct.pack(order + "i", 1),
+            "skipped-row": struct.pack(order + "ii", 2, 43),
+            "extended": struct.pack(order + "iqi", -(2**31), 1, 43)}[tail]
+  original = header + first + second
+  source.write_bytes(original)
+  result = run("sddsmakedataset", source, "-append=merge", "-column=x,type=long", "-data=99", check=False)
+  if tail == "extended":
+    assert result.returncode == 0, result.stderr
+    assert source.read_bytes() == header + first + struct.pack(order + "iqii", -(2**31), 2, 43, 99)
+    assert stream(source, "-column=x") == ["42", "43", "99"]
+  else:
+    assert result.returncode > 0
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("mode", ["-append", "-append=merge"])
+@pytest.mark.parametrize("kind", ["column", "parameter", "array"])
+def test_append_rejects_mismatched_primitive_types(tmp_path, mode, kind):
+  source = tmp_path / "existing.sdds"
+  extra = [] if kind == "column" else ["-column=y,type=long", "-data=1"]
+  run("sddsmakedataset", source, f"-{kind}=x,type=long", "-data=2", *extra)
+  original = source.read_bytes()
+  result = run("sddsmakedataset", source, mode, f"-{kind}=x,type=double", "-data=3", *extra, check=False)
+  assert result.returncode > 0
+  assert f"{kind} types" in result.stderr
+  assert source.read_bytes() == original
+
+
+def test_append_rejects_wrong_array_rank(tmp_path):
+  source = tmp_path / "matrix.sdds"
+  original = (b"SDDS1\n&array name=x, type=long, dimensions=2 &end\n"
+              b"&column name=y, type=long &end\n&data mode=ascii &end\n2 1\n10 20\n1\n42\n")
+  source.write_bytes(original)
+  result = run("sddsmakedataset", source, "-append", "-array=x,type=long", "-data=3,4",
+               "-column=y,type=long", "-data=1", check=False)
+  assert result.returncode > 0
+  assert "one-dimensional" in result.stderr
+  assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("suffix,compress", [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)])
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+def test_sparse_large_discarded_string(tmp_path, suffix, compress, endian, order):
+  source, output = tmp_path / ("strings.sdds" + suffix), tmp_path / "sample.sdds"
+  header = ("SDDS6\n&column name=s, type=string &end\n"
+            f"&data mode=binary, endian={endian} &end\n").encode()
+  first = header + struct.pack(order + "ii", 3, 1) + b"a"
+  skipped = struct.pack(order + "i", 400000) + b"x" * 400000
+  last = struct.pack(order + "i", 1) + b"c"
+  source.write_bytes(compress(first + skipped + last))
+  run("sddscombine", source, output, "-sparse=2")
+  assert stream(output, "-column=s", "-noquotes") == ["a", "c"]
+  source.write_bytes(compress(header + struct.pack(order + "ii", 2, 1) + b"a" + skipped[:-1]))
+  result = run("sddscombine", source, output, "-sparse=2", "-overWrite", check=False)
+  assert result.returncode > 0
 
 
 @pytest.mark.parametrize("suffix", ["", ".gz"])

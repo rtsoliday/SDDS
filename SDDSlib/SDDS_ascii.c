@@ -533,10 +533,13 @@ int32_t SDDS_WriteAsciiPage(SDDS_DATASET *SDDS_dataset) {
           if (SDDS_dataset->row_flag[i] && !SDDS_WriteAsciiRow(SDDS_dataset, i, fp))
             return 0;
       }
+      if (fflush(fp) != 0 || ferror(fp)) {
+        SDDS_SetError("Unable to flush ASCII page (SDDS_WriteAsciiPage)");
+        return 0;
+      }
       SDDS_dataset->last_row_written = SDDS_dataset->n_rows - 1;
       SDDS_dataset->n_rows_written = rows;
       SDDS_dataset->writing_page = 1;
-      fflush(fp);
     }
 #if defined(zLib)
   }
@@ -1542,16 +1545,15 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       lineCount = 0;
       dataRead = NULL;
       for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
-        if (k == 0) {
-          if (sparse_statistics != 0) {
-            // Allocate buffer space for statistical sparsing
-            if (i == 0) {
-              statData = (void**)calloc(SDDS_dataset->layout.n_columns, sizeof(void*));
-            }
-            if (SDDS_FLOATING_TYPE(layout->column_definition[i].type)) {
-              // Not ideal for SDDS_LONGDOUBLE but we may never run across this error
-              statData[i] = (double*)calloc(sparse_interval, sizeof(double));
-            }
+        if (k == 0 && sparse_statistics != 0) {
+          int64_t samples = !no_row_counts && n_rows < sparse_interval ? n_rows : sparse_interval;
+          if (i == 0)
+            statData = calloc(layout->n_columns, sizeof(*statData));
+          if (!statData || (SDDS_FLOATING_TYPE(layout->column_definition[i].type) &&
+                            !(statData[i] = calloc(samples, sizeof(double))))) {
+            freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+            SDDS_SetError("Unable to allocate ASCII sparse statistics buffers");
+            return 0;
           }
         }
         

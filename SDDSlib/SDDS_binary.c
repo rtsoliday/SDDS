@@ -54,6 +54,25 @@ static void freeStatisticsBuffers(void **statData, int64_t columns) {
   free(statData);
 }
 
+/** @brief Allocate only the samples available on this page, even for very large intervals. */
+static void **allocateStatisticsBuffers(SDDS_LAYOUT *layout, int64_t interval, int64_t rows) {
+  int64_t i, samples = interval < rows ? interval : rows;
+  void **buffers = calloc(layout->n_columns, sizeof(*buffers));
+  if (buffers) {
+    for (i = 0; i < layout->n_columns; i++) {
+      if (samples && SDDS_FLOATING_TYPE(layout->column_definition[i].type) &&
+          !(buffers[i] = calloc(samples, sizeof(double)))) {
+        freeStatisticsBuffers(buffers, layout->n_columns);
+        buffers = NULL;
+        break;
+      }
+    }
+  }
+  if (!buffers)
+    SDDS_SetError("Unable to allocate binary sparse statistics buffers");
+  return buffers;
+}
+
 static MDB_THREAD_LOCK defaultIOBufferSizeLock = MDB_THREAD_LOCK_INITIALIZER;
 static int32_t defaultIOBufferSize = SDDS_FILEBUFFER_SIZE;
 
@@ -2194,6 +2213,92 @@ int32_t SDDS_ReadBinaryPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t last_row
   return SDDS_ReadBinaryPageDetailed(SDDS_dataset, 1, 0, last_rows, 0);
 }
 
+/** @brief Read uninterpreted bytes without bypassing read-ahead or decompression. */
+static int32_t readBinaryBytes(SDDS_DATASET *dataset, void *target, int64_t size) {
+  SDDS_LAYOUT *layout = &dataset->layout;
+#if defined(zLib)
+  if (layout->gzipFile)
+    return SDDS_GZipBufferedRead(target, size, layout->gzfp, &dataset->fBuffer, SDDS_CHARACTER, 0);
+#endif
+  if (layout->lzmaFile)
+    return SDDS_LZMABufferedRead(target, size, layout->lzmafp, &dataset->fBuffer, SDDS_CHARACTER, 0);
+  return SDDS_BufferedRead(target, size, layout->fp, &dataset->fBuffer, SDDS_CHARACTER, 0);
+}
+
+/** @brief Consume a discarded string without allocating it or seeking past EOF. */
+static int32_t skipBinaryString(SDDS_DATASET *dataset, int32_t swap) {
+  int32_t length;
+  char buffer[4096];
+  if (!readBinaryBytes(dataset, &length, sizeof(length)))
+    return 0;
+  if (swap)
+    SDDS_SwapLong(&length);
+  if (length < 0)
+    return 0;
+  while (length) {
+    int32_t chunk = length < (int32_t)sizeof(buffer) ? length : (int32_t)sizeof(buffer);
+    if (!readBinaryBytes(dataset, buffer, chunk))
+      return 0;
+    length -= chunk;
+  }
+  return 1;
+}
+
+/** @brief EOF is valid only before the first byte of a new page count. */
+static int32_t readBinaryRowCount(SDDS_DATASET *dataset, int64_t *rows, int32_t swap) {
+  SDDS_LAYOUT *layout = &dataset->layout;
+  int32_t count;
+  if (!readBinaryBytes(dataset, &count, 1)) {
+    int atEnd;
+#if defined(zLib)
+    if (layout->gzipFile) {
+      int status;
+      gzerror(layout->gzfp, &status);
+      atEnd = gzeof(layout->gzfp) && status == Z_OK;
+    } else
+#endif
+    if (layout->lzmaFile)
+      atEnd = lzma_eof(layout->lzmafp) && dataset->fBuffer.bytesLeft == 0;
+    else
+      atEnd = feof(layout->fp) && !ferror(layout->fp);
+    if (atEnd)
+      return (dataset->page_number = -1);
+    SDDS_SetError("Unable to read binary page row count");
+    return 0;
+  }
+  if (!readBinaryBytes(dataset, (char *)&count + 1, sizeof(count) - 1)) {
+    SDDS_SetError("Incomplete binary page row count");
+    return 0;
+  }
+  if (swap)
+    SDDS_SwapLong(&count);
+  if (count != INT32_MIN) {
+    *rows = count;
+  } else {
+    if (!readBinaryBytes(dataset, rows, sizeof(*rows))) {
+      SDDS_SetError("Incomplete 64-bit binary page row count");
+      return 0;
+    }
+    if (swap)
+      SDDS_SwapLong64(rows);
+  }
+  return 1;
+}
+
+/** @brief Transfer sole ownership when compacting a string column in place. */
+static void moveColumnString(char **column, int64_t target, int64_t source) {
+  if (target != source) {
+    free(column[target]);
+    column[target] = column[source];
+    column[source] = NULL;
+  }
+}
+
+static int32_t compactBinaryColumns(SDDS_DATASET *dataset, int64_t interval, int64_t offset);
+static void swapColumnRange(SDDS_DATASET *dataset, int64_t first, int64_t end);
+static int32_t readBinaryPageDetailed(SDDS_DATASET *dataset, int64_t interval, int64_t offset,
+                                      int64_t lastRows, int32_t statistics, int32_t swap);
+
 /**
  * @brief Reads a binary page from an SDDS dataset with detailed options.
  *
@@ -2224,7 +2329,7 @@ int32_t SDDS_ReadBinaryPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t last_row
  * @details
  * The function performs the following steps:
  * - Checks if the dataset has been auto-recovered; if so, it returns `-1`.
- * - Determines if the dataset uses native or non-native byte order and delegates to `SDDS_ReadNonNativePageDetailed` if necessary.
+ * - Determines if the dataset uses native or non-native byte order and selects the corresponding wire readers.
  * - Initializes file pointers based on the compression format (standard, gzip, LZMA).
  * - Allocates and initializes the buffer for reading if not already allocated.
  * - Reads the number of rows from the binary file, handling both 32-bit and 64-bit row counts.
@@ -2243,42 +2348,22 @@ int32_t SDDS_ReadBinaryPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t last_row
  *   for handling compressed files.
  */
 int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset, int64_t last_rows, int32_t sparse_statistics) {
-  int32_t n_rows32;
-  int64_t n_rows, i, j, k, alloc_rows, rows_to_store, mod;
+  return readBinaryPageDetailed(SDDS_dataset, sparse_interval, sparse_offset, last_rows, sparse_statistics, SDDS_dataset->swapByteOrder);
+}
 
-  /*  int32_t page_number, i; */
-#if defined(zLib)
-  gzFile gzfp = NULL;
-#endif
-  FILE *fp = NULL;
-  struct lzmafile *lzmafp = NULL;
+/** @brief Share selection, statistics and recovery between the two byte orders. */
+static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset,
+                                      int64_t last_rows, int32_t sparse_statistics, int32_t swap) {
+  int64_t n_rows, i, j, k, alloc_rows, rows_to_store, mod;
   SDDS_FILEBUFFER *fBuffer;
-  void **statData=NULL;
+  void **statData = NULL;
   double statResult;
-  int32_t invalidEnum = 0;
+  int32_t invalidEnum = 0, status;
+  int32_t (*readRow)(SDDS_DATASET *, int64_t, int32_t, int64_t, int32_t *) = swap ? readNonNativeBinaryRow : readBinaryRow;
 
   if (SDDS_dataset->autoRecovered)
     return -1;
-  if (SDDS_dataset->swapByteOrder) {
-    return SDDS_ReadNonNativePageDetailed(SDDS_dataset, 0, sparse_interval, sparse_offset, last_rows);
-  }
-
-  /*  static char s[SDDS_MAXLINE]; */
-  n_rows = 0;
   SDDS_SetReadRecoveryMode(SDDS_dataset, 0);
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = SDDS_dataset->layout.gzfp;
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = SDDS_dataset->layout.lzmafp;
-    } else {
-      fp = SDDS_dataset->layout.fp;
-    }
-#if defined(zLib)
-  }
-#endif
   fBuffer = &SDDS_dataset->fBuffer;
   if (!fBuffer->buffer) {
     int32_t bufferSize = SDDS_GetLockedDefaultIOBufferSize();
@@ -2293,70 +2378,13 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
     fBuffer->bufferSize = bufferSize;
     fBuffer->bytesLeft = 0;
   }
+  /* The physical offset is useful for append operations with buffering disabled. */
   SDDS_dataset->rowcount_offset = -1;
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    if (!SDDS_GZipBufferedRead(&n_rows32, sizeof(n_rows32), gzfp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-      if (gzeof(gzfp))
-        return (SDDS_dataset->page_number = -1);
-      SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-      return (0);
-    }
-    if (n_rows32 == INT32_MIN) {
-      if (!SDDS_GZipBufferedRead(&n_rows, sizeof(n_rows), gzfp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (gzeof(gzfp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-        return (0);
-      }
-    } else {
-      n_rows = n_rows32;
-    }
-  } else {
-#endif
-    /* This value will only be valid if read buffering is turned off, which is done for
-     * certain append operations!   Should really modify SDDS_BufferedRead and SDDS_BufferedWrite
-     * to provide ftell capability.
-     */
-    if (SDDS_dataset->layout.lzmaFile) {
-      if (!SDDS_LZMABufferedRead(&n_rows32, sizeof(n_rows32), lzmafp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (lzma_eof(lzmafp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-        return (0);
-      }
-      if (n_rows32 == INT32_MIN) {
-        if (!SDDS_LZMABufferedRead(&n_rows, sizeof(n_rows), lzmafp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-          if (lzma_eof(lzmafp))
-            return (SDDS_dataset->page_number = -1);
-          SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-          return (0);
-        }
-      } else {
-        n_rows = n_rows32;
-      }
-    } else {
-      SDDS_dataset->rowcount_offset = ftell(fp);
-      if (!SDDS_BufferedRead(&n_rows32, sizeof(n_rows32), fp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (feof(fp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-        return (0);
-      }
-      if (n_rows32 == INT32_MIN) {
-        if (!SDDS_BufferedRead(&n_rows, sizeof(n_rows), fp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-          if (feof(fp))
-            return (SDDS_dataset->page_number = -1);
-          SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadBinaryPageDetailed)");
-          return (0);
-        }
-      } else {
-        n_rows = n_rows32;
-      }
-    }
-#if defined(zLib)
-  }
-#endif
+  if (!SDDS_dataset->layout.gzipFile && !SDDS_dataset->layout.lzmaFile)
+    SDDS_dataset->rowcount_offset = ftell(SDDS_dataset->layout.fp);
+  status = readBinaryRowCount(SDDS_dataset, &n_rows, swap);
+  if (status <= 0)
+    return status;
 
 #if defined(DEBUG)
   fprintf(stderr, "Expect %" PRId64 " rows of data\n", n_rows);
@@ -2389,7 +2417,12 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
     sparse_offset = 0;
   if (sparse_offset > n_rows) sparse_offset = n_rows;
 
-  rows_to_store = (n_rows - sparse_offset) / sparse_interval + 2;
+  rows_to_store = (n_rows - sparse_offset) / sparse_interval;
+  if (rows_to_store > INT64_MAX - 2) {
+    SDDS_SetError("Unable to read page--row count too large (SDDS_ReadBinaryPageDetailed)");
+    return 0;
+  }
+  rows_to_store += 2;
   if (SDDS_dataset->layout.data_mode.column_major) rows_to_store = n_rows;
   alloc_rows = rows_to_store - SDDS_dataset->n_rows_allocated;
 
@@ -2399,42 +2432,33 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
   }
 
   /* read the parameter values */
-  if (!SDDS_ReadBinaryParameters(SDDS_dataset)) {
+  if (!(swap ? SDDS_ReadNonNativeBinaryParameters(SDDS_dataset) : SDDS_ReadBinaryParameters(SDDS_dataset))) {
     SDDS_SetError("Unable to read page--parameter reading error (SDDS_ReadBinaryPageDetailed)");
     return (0);
   }
 
   /* read the array values */
-  if (!SDDS_ReadBinaryArrays(SDDS_dataset)) {
+  if (!(swap ? SDDS_ReadNonNativeBinaryArrays(SDDS_dataset) : SDDS_ReadBinaryArrays(SDDS_dataset))) {
     SDDS_SetError("Unable to read page--array reading error (SDDS_ReadBinaryPageDetailed)");
     return (0);
   }
   if (SDDS_dataset->layout.data_mode.column_major) {
     SDDS_dataset->n_rows = n_rows;
-    if (sparse_statistics == 0) {
-      if (!SDDS_ReadBinaryColumns(SDDS_dataset, sparse_interval, sparse_offset)) {
-        SDDS_SetError("Unable to read page--column reading error (SDDS_ReadBinaryPageDetailed)");
-        return (0);
-      }
-      return (SDDS_dataset->page_number);
+    if (swap) {
+      if (!SDDS_ReadNonNativeBinaryColumns(SDDS_dataset))
+        return 0;
+      SDDS_SwapEndsColumnData(SDDS_dataset);
+    } else if (!SDDS_ReadBinaryColumns(SDDS_dataset, 1, 0)) {
+      SDDS_SetError("Unable to read page--column reading error (SDDS_ReadBinaryPageDetailed)");
+      return 0;
+    }
+    if (!sparse_statistics || sparse_interval == 1) {
+      if (!compactBinaryColumns(SDDS_dataset, sparse_interval, sparse_offset))
+        return 0;
+      return SDDS_dataset->page_number;
     } else {
-      /* allocate space for full columns if needed */
-      if (SDDS_dataset->n_rows_allocated < n_rows) {
-        if (!SDDS_LengthenTable(SDDS_dataset, n_rows - SDDS_dataset->n_rows_allocated)) {
-          SDDS_SetError("Unable to read page--couldn't start page (SDDS_ReadBinaryPageDetailed)");
-          return (0);
-        }
-      }
-      if (!SDDS_ReadBinaryColumns(SDDS_dataset, 1, 0)) {
-        SDDS_SetError("Unable to read page--column reading error (SDDS_ReadBinaryPageDetailed)");
-        return (0);
-      }
-      statData = (void**)calloc(SDDS_dataset->layout.n_columns, sizeof(void*));
-      for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
-        statData[i] = NULL;
-        if (SDDS_FLOATING_TYPE(SDDS_dataset->layout.column_definition[i].type))
-          statData[i] = (double*)calloc(sparse_interval, sizeof(double));
-      }
+      if (!(statData = allocateStatisticsBuffers(&SDDS_dataset->layout, sparse_interval, n_rows - sparse_offset)))
+        return 0;
       n_rows -= sparse_offset;
       for (j = k = 0; j < n_rows; j++) {
         for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
@@ -2452,10 +2476,7 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
               ((double*)statData[i])[j % sparse_interval] = (double)(((long double*)SDDS_dataset->data[i])[j + sparse_offset]);
             break;
           case SDDS_STRING:
-            if (((char ***)SDDS_dataset->data)[i][k])
-              free(((char ***)SDDS_dataset->data)[i][k]);
-            ((char ***)SDDS_dataset->data)[i][k] = ((char ***)SDDS_dataset->data)[i][j + sparse_offset];
-            ((char ***)SDDS_dataset->data)[i][j + sparse_offset] = NULL;
+            moveColumnString(SDDS_dataset->data[i], k, j + sparse_offset);
             break;
           case SDDS_SHORT:
             ((short*)SDDS_dataset->data[i])[k] = ((short*)SDDS_dataset->data[i])[j + sparse_offset];
@@ -2463,8 +2484,8 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
           case SDDS_USHORT:
             ((unsigned short*)SDDS_dataset->data[i])[k] = ((unsigned short*)SDDS_dataset->data[i])[j + sparse_offset];
             break;
-    case SDDS_ENUM:
-    case SDDS_LONG:
+          case SDDS_ENUM:
+          case SDDS_LONG:
             ((int32_t*)SDDS_dataset->data[i])[k] = ((int32_t*)SDDS_dataset->data[i])[j + sparse_offset];
             break;
           case SDDS_ULONG:
@@ -2517,18 +2538,18 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
             }
           }
         }
-        if (statData[i])
-          free(statData[i]);
       }
-      free(statData);
+      freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
       SDDS_dataset->n_rows = k;
       return (SDDS_dataset->page_number);
     }
   }
   if ((sparse_interval <= 1) && (sparse_offset == 0)) {
     for (j = 0; j < n_rows; j++) {
-      if (!readBinaryRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
+      if (!readRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
         SDDS_dataset->n_rows = j;
+        if (swap)
+          SDDS_SwapEndsColumnData(SDDS_dataset);
         if (SDDS_dataset->autoRecover && !invalidEnum) {
 #if defined(DEBUG)
           fprintf(stderr, "Doing auto-read recovery\n");
@@ -2543,10 +2564,12 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
       }
     }
     SDDS_dataset->n_rows = j;
+    if (swap)
+      SDDS_SwapEndsColumnData(SDDS_dataset);
     return (SDDS_dataset->page_number);
   } else {
     for (j = 0; j < sparse_offset; j++) {
-      if (!readBinaryRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
+      if (!readRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
         SDDS_dataset->n_rows = 0;
         if (SDDS_dataset->autoRecover && !invalidEnum) {
           SDDS_dataset->autoRecovered = 1;
@@ -2561,15 +2584,10 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
     n_rows -= sparse_offset;
     if (sparse_statistics != 0) {
       // Allocate buffer space for statistical sparsing
-      statData = (void**)calloc(SDDS_dataset->layout.n_columns, sizeof(void*));
-      for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
-        if (SDDS_FLOATING_TYPE(SDDS_dataset->layout.column_definition[i].type)) {
-          // Not ideal for SDDS_LONGDOUBLE but we may never run across this error
-          statData[i] = (double*)calloc(sparse_interval, sizeof(double));
-        }
-      }
+      if (!(statData = allocateStatisticsBuffers(&SDDS_dataset->layout, sparse_interval, n_rows)))
+        return 0;
       for (j = k = 0; j < n_rows; j++) {
-        if (!readBinaryRow(SDDS_dataset, k, 0, j + sparse_offset, &invalidEnum)) {
+        if (!readRow(SDDS_dataset, k, 0, j + sparse_offset, &invalidEnum)) {
           SDDS_dataset->n_rows = k;
           freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
           if (SDDS_dataset->autoRecover && !invalidEnum) {
@@ -2581,6 +2599,8 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
           SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
           return (0);
         }
+        if (swap)
+          swapColumnRange(SDDS_dataset, k, k + 1);
         for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
           switch (SDDS_dataset->layout.column_definition[i].type) {
           case SDDS_FLOAT:
@@ -2624,16 +2644,13 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
           k++;
         }
       }
-      for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
-        if (SDDS_FLOATING_TYPE(SDDS_dataset->layout.column_definition[i].type)) {
-          free(statData[i]);
-        }
-      }
-      free(statData);
+      freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
     } else {
       for (j = k = 0; j < n_rows; j++) {
-        if (!readBinaryRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
+        if (!readRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
           SDDS_dataset->n_rows = k;
+          if (swap)
+            SDDS_SwapEndsColumnData(SDDS_dataset);
           if (SDDS_dataset->autoRecover && !invalidEnum) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
@@ -2647,6 +2664,8 @@ int32_t SDDS_ReadBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_i
       }
     }
     SDDS_dataset->n_rows = k;
+    if (swap && !sparse_statistics)
+      SDDS_SwapEndsColumnData(SDDS_dataset);
     return (SDDS_dataset->page_number);
   }
 }
@@ -2771,10 +2790,12 @@ char *SDDS_ReadBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
 
   if (!SDDS_BufferedRead(&length, sizeof(length), fp, fBuffer, SDDS_LONG, 0) || length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }
@@ -2801,10 +2822,12 @@ char *SDDS_ReadLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFER *fBuffe
 
   if (!SDDS_LZMABufferedRead(&length, sizeof(length), lzmafp, fBuffer, SDDS_LONG, 0) || length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }
@@ -2832,10 +2855,12 @@ char *SDDS_ReadGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t s
 
   if (!SDDS_GZipBufferedRead(&length, sizeof(length), gzfp, fBuffer, SDDS_LONG, 0) || length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }
@@ -2922,7 +2947,7 @@ static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t sk
             return (0);
           }
         } else {
-          if (!SDDS_ReadGZipBinaryString(gzfp, fBuffer, 1)) {
+          if (!skipBinaryString(SDDS_dataset, 0)) {
             SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
             return 0;
           }
@@ -2956,7 +2981,7 @@ static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t sk
               return (0);
             }
           } else {
-            if (!SDDS_ReadLZMABinaryString(lzmafp, fBuffer, 1)) {
+            if (!skipBinaryString(SDDS_dataset, 0)) {
               SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
               return 0;
             }
@@ -2988,7 +3013,7 @@ static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t sk
               return (0);
             }
           } else {
-            if (!SDDS_ReadBinaryString(fp, fBuffer, 1)) {
+            if (!skipBinaryString(SDDS_dataset, 0)) {
               SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
               return 0;
             }
@@ -3442,7 +3467,7 @@ int32_t SDDS_ReadBinaryArrays(SDDS_DATASET *SDDS_dataset) {
  *       and that memory allocations for columns are managed appropriately to prevent memory leaks.
  */
 int32_t SDDS_ReadBinaryColumns(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset) {
-  int64_t i, j, k, row;
+  int64_t i, row;
   SDDS_LAYOUT *layout;
   /*  char *predefined_format; */
   /*  static char buffer[SDDS_MAXLINE]; */
@@ -3547,6 +3572,13 @@ int32_t SDDS_ReadBinaryColumns(SDDS_DATASET *SDDS_dataset, int64_t sparse_interv
     }
   }
 
+  return compactBinaryColumns(SDDS_dataset, sparse_interval, sparse_offset);
+}
+
+/** @brief Compact a complete page after validating all rows and converting byte order. */
+static int32_t compactBinaryColumns(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset) {
+  SDDS_LAYOUT *layout = &SDDS_dataset->layout;
+  int64_t i, j, k, row;
   if (sparse_interval == 1 && sparse_offset == 0) {
     return(1);
   }
@@ -3640,7 +3672,7 @@ int32_t SDDS_ReadBinaryColumns(SDDS_DATASET *SDDS_dataset, int64_t sparse_interv
     case SDDS_STRING:
       for (row = sparse_offset; row < SDDS_dataset->n_rows; row++) {
         if (k % sparse_interval == 0) {
-          ((char**)SDDS_dataset->data[i])[j] = ((char**)SDDS_dataset->data[i])[row];
+          moveColumnString(SDDS_dataset->data[i], j, row);
           j++;
         }
         k++;
@@ -3821,7 +3853,14 @@ int32_t SDDS_ReadNonNativeBinaryColumns(SDDS_DATASET *SDDS_dataset) {
  *       String data types are not affected by this function.
  */
 int32_t SDDS_SwapEndsColumnData(SDDS_DATASET *SDDSin) {
-  int32_t i, row;
+  swapColumnRange(SDDSin, 0, SDDSin->n_rows);
+  return 1;
+}
+
+/** @brief Convert a full page or a single row before statistical reduction. */
+static void swapColumnRange(SDDS_DATASET *SDDSin, int64_t first, int64_t end) {
+  int32_t i;
+  int64_t row;
   SDDS_LAYOUT *layout;
   short *sData;
   unsigned short *suData;
@@ -3838,55 +3877,54 @@ int32_t SDDS_SwapEndsColumnData(SDDS_DATASET *SDDSin) {
     switch (layout->column_definition[i].type) {
     case SDDS_SHORT:
       sData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapShort(sData + row);
       break;
     case SDDS_USHORT:
       suData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapUShort(suData + row);
       break;
     case SDDS_ENUM:
     case SDDS_LONG:
       lData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapLong(lData + row);
       break;
     case SDDS_ULONG:
       luData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapULong(luData + row);
       break;
     case SDDS_LONG64:
       lData64 = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapLong64(lData64 + row);
       break;
     case SDDS_ULONG64:
       luData64 = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapULong64(luData64 + row);
       break;
     case SDDS_LONGDOUBLE:
       ldData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapLongDouble(ldData + row);
       break;
     case SDDS_DOUBLE:
       dData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapDouble(dData + row);
       break;
     case SDDS_FLOAT:
       fData = SDDSin->data[i];
-      for (row = 0; row < SDDSin->n_rows; row++)
+      for (row = first; row < end; row++)
         SDDS_SwapFloat(fData + row);
       break;
     default:
       break;
     }
   }
-  return (1);
 }
 
 /**
@@ -4478,225 +4516,7 @@ int32_t SDDS_ReadNonNativeBinaryPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t
  *       The function also updates the dataset's row count and handles auto-recovery in case of errors.
  */
 int32_t SDDS_ReadNonNativeBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_interval, int64_t sparse_offset, int64_t last_rows) {
-  int64_t requestedInterval = sparse_interval > 0 ? sparse_interval : 1;
-  int64_t requestedOffset = sparse_offset > 0 ? sparse_offset : 0;
-  int64_t requestedLast = last_rows;
-  int32_t n_rows32 = 0, invalidEnum = 0;
-  int64_t n_rows, j, k, alloc_rows, rows_to_store, mod;
-  /*  int32_t page_number, i; */
-#if defined(zLib)
-  gzFile gzfp = NULL;
-#endif
-  FILE *fp = NULL;
-  struct lzmafile *lzmafp = NULL;
-  SDDS_FILEBUFFER *fBuffer;
-
-  /*  static char s[SDDS_MAXLINE]; */
-  n_rows = 0;
-  SDDS_SetReadRecoveryMode(SDDS_dataset, 0);
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = SDDS_dataset->layout.gzfp;
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = SDDS_dataset->layout.lzmafp;
-    } else {
-      fp = SDDS_dataset->layout.fp;
-    }
-#if defined(zLib)
-  }
-#endif
-  fBuffer = &SDDS_dataset->fBuffer;
-  if (!fBuffer->buffer) {
-    int32_t bufferSize = SDDS_GetLockedDefaultIOBufferSize();
-    if (!(fBuffer->buffer = fBuffer->data = SDDS_Malloc(sizeof(char) * bufferSize))) {
-      SDDS_SetError("Unable to do buffered read--allocation failure");
-      return 0;
-    }
-    fBuffer->bufferSize = bufferSize;
-    fBuffer->bytesLeft = 0;
-  }
-  SDDS_dataset->rowcount_offset = -1;
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    if (!SDDS_GZipBufferedRead(&n_rows32, sizeof(n_rows32), gzfp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-      if (gzeof(gzfp))
-        return (SDDS_dataset->page_number = -1);
-      SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-      return (0);
-    }
-    SDDS_SwapLong(&n_rows32);
-    if (n_rows32 == INT32_MIN) {
-      if (!SDDS_GZipBufferedRead(&n_rows, sizeof(n_rows), gzfp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (gzeof(gzfp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-        return (0);
-      }
-      SDDS_SwapLong64(&n_rows);
-    } else {
-      n_rows = n_rows32;
-    }
-  } else {
-#endif
-    /* This value will only be valid if read buffering is turned off, which is done for
-     * certain append operations!   Should really modify SDDS_BufferedRead and SDDS_BufferedWrite
-     * to provide ftell capability.
-     */
-    if (SDDS_dataset->layout.lzmaFile) {
-      if (!SDDS_LZMABufferedRead(&n_rows32, sizeof(n_rows32), lzmafp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (lzma_eof(lzmafp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-        return (0);
-      }
-      SDDS_SwapLong(&n_rows32);
-      if (n_rows32 == INT32_MIN) {
-        if (!SDDS_LZMABufferedRead(&n_rows, sizeof(n_rows), lzmafp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-          if (lzma_eof(lzmafp))
-            return (SDDS_dataset->page_number = -1);
-          SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-          return (0);
-        }
-        SDDS_SwapLong64(&n_rows);
-      } else {
-        n_rows = n_rows32;
-      }
-    } else {
-      SDDS_dataset->rowcount_offset = ftell(fp);
-      if (!SDDS_BufferedRead(&n_rows32, sizeof(n_rows32), fp, &SDDS_dataset->fBuffer, SDDS_LONG, SDDS_dataset->layout.byteOrderDeclared)) {
-        if (feof(fp))
-          return (SDDS_dataset->page_number = -1);
-        SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-        return (0);
-      }
-      SDDS_SwapLong(&n_rows32);
-      if (n_rows32 == INT32_MIN) {
-        if (!SDDS_BufferedRead(&n_rows, sizeof(n_rows), fp, &SDDS_dataset->fBuffer, SDDS_LONG64, SDDS_dataset->layout.byteOrderDeclared)) {
-          if (feof(fp))
-            return (SDDS_dataset->page_number = -1);
-          SDDS_SetError("Unable to read page--failure reading number of rows (SDDS_ReadNonNativeBinaryPage)");
-          return (0);
-        }
-        SDDS_SwapLong64(&n_rows);
-      } else {
-        n_rows = n_rows32;
-      }
-    }
-#if defined(zLib)
-  }
-#endif
-  if (n_rows < 0) {
-    SDDS_SetError("Unable to read page--negative number of rows (SDDS_ReadNonNativeBinaryPage)");
-    return (0);
-  }
-  if (last_rows < 0)
-    last_rows = 0;
-  /* Fix this limitation later */
-  if (SDDS_dataset->layout.data_mode.column_major) {
-    sparse_interval = 1;
-    sparse_offset = 0;
-    last_rows = 0;
-  }
-  if (last_rows) {
-    sparse_interval = 1;
-    sparse_offset = n_rows - last_rows;
-    rows_to_store = last_rows + 2;
-    alloc_rows = rows_to_store - SDDS_dataset->n_rows_allocated;
-  }
-  if (sparse_interval <= 0)
-    sparse_interval = 1;
-  if (sparse_offset < 0)
-    sparse_offset = 0;
-  if (sparse_offset > n_rows) sparse_offset = n_rows;
-
-  rows_to_store = (n_rows - sparse_offset) / sparse_interval + 2;
-  alloc_rows = rows_to_store - SDDS_dataset->n_rows_allocated;
-  if (!SDDS_StartPage(SDDS_dataset, 0) || !SDDS_LengthenTable(SDDS_dataset, alloc_rows)) {
-    SDDS_SetError("Unable to read page--couldn't start page (SDDS_ReadNonNativeBinaryPage)");
-    return (0);
-  }
-
-  /* read the parameter values */
-  if (!SDDS_ReadNonNativeBinaryParameters(SDDS_dataset)) {
-    SDDS_SetError("Unable to read page--parameter reading error (SDDS_ReadNonNativeBinaryPage)");
-    return (0);
-  }
-
-  /* read the array values */
-  if (!SDDS_ReadNonNativeBinaryArrays(SDDS_dataset)) {
-    SDDS_SetError("Unable to read page--array reading error (SDDS_ReadNonNativeBinaryPage)");
-    return (0);
-  }
-  if (SDDS_dataset->layout.data_mode.column_major) {
-    SDDS_dataset->n_rows = n_rows;
-    if (!SDDS_ReadNonNativeBinaryColumns(SDDS_dataset)) {
-      SDDS_SetError("Unable to read page--column reading error (SDDS_ReadNonNativeBinaryPage)");
-      return (0);
-    }
-    SDDS_SwapEndsColumnData(SDDS_dataset);
-    if (SDDS_dataset->layout.version == 6) {
-      int64_t row, first = requestedLast > 0 ? (n_rows > requestedLast ? n_rows - requestedLast : 0) : requestedOffset;
-      if (requestedLast > 0) requestedInterval = 1;
-      for (row = 0; row < n_rows; row++)
-        SDDS_dataset->row_flag[row] = row >= first && (row - first) % requestedInterval == 0;
-      if (!SDDS_DeleteUnsetRows(SDDS_dataset)) return 0;
-    }
-
-    return (SDDS_dataset->page_number);
-  }
-  if ((sparse_interval <= 1) && (sparse_offset == 0)) {
-    for (j = 0; j < n_rows; j++) {
-      if (!readNonNativeBinaryRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
-        SDDS_dataset->n_rows = j;
-        /* Both automatic and caller-requested recovery expose these rows. */
-        SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover && !invalidEnum) {
-          SDDS_ClearErrors();
-          return (SDDS_dataset->page_number);
-        }
-        SDDS_SetError("Unable to read page--error reading data row (SDDS_ReadNonNativeBinaryPage)");
-        SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-        return (0);
-      }
-    }
-    SDDS_dataset->n_rows = j;
-    SDDS_SwapEndsColumnData(SDDS_dataset);
-    return (SDDS_dataset->page_number);
-  } else {
-    for (j = 0; j < sparse_offset; j++) {
-      if (!readNonNativeBinaryRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
-        SDDS_dataset->n_rows = 0;
-        SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover && !invalidEnum) {
-          SDDS_ClearErrors();
-          return (SDDS_dataset->page_number);
-        }
-        SDDS_SetError("Unable to read page--error reading data row (SDDS_ReadNonNativeBinaryPage)");
-        SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-        return (0);
-      }
-    }
-    n_rows -= sparse_offset;
-    for (j = k = 0; j < n_rows; j++) {
-      if (!readNonNativeBinaryRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
-        SDDS_dataset->n_rows = k;
-        SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover && !invalidEnum) {
-          SDDS_ClearErrors();
-          return (SDDS_dataset->page_number);
-        }
-        SDDS_SetError("Unable to read page--error reading data row (SDDS_ReadNonNativeBinaryPage)");
-        SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-        return (0);
-      }
-      k += mod ? 0 : 1;
-    }
-    SDDS_dataset->n_rows = k;
-    SDDS_SwapEndsColumnData(SDDS_dataset);
-    return (SDDS_dataset->page_number);
-  }
+  return readBinaryPageDetailed(SDDS_dataset, sparse_interval, sparse_offset, last_rows, 0, 1);
 }
 
 /**
@@ -5034,7 +4854,7 @@ static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, i
             return (0);
           }
         } else {
-          if (!SDDS_ReadNonNativeGZipBinaryString(gzfp, fBuffer, 1)) {
+          if (!skipBinaryString(SDDS_dataset, 1)) {
             SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
             return 0;
           }
@@ -5068,7 +4888,7 @@ static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, i
               return (0);
             }
           } else {
-            if (!SDDS_ReadNonNativeLZMABinaryString(lzmafp, fBuffer, 1)) {
+            if (!skipBinaryString(SDDS_dataset, 1)) {
               SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
               return 0;
             }
@@ -5100,7 +4920,7 @@ static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, i
               return (0);
             }
           } else {
-            if (!SDDS_ReadNonNativeBinaryString(fp, fBuffer, 1)) {
+            if (!skipBinaryString(SDDS_dataset, 1)) {
               SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
               return 0;
             }
@@ -5171,10 +4991,12 @@ char *SDDS_ReadNonNativeBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t
   SDDS_SwapLong(&length);
   if (length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }
@@ -5205,10 +5027,12 @@ char *SDDS_ReadNonNativeLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFE
   SDDS_SwapLong(&length);
   if (length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }
@@ -5240,10 +5064,12 @@ char *SDDS_ReadNonNativeGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, 
   SDDS_SwapLong(&length);
   if (length < 0)
     return (0);
-  if (!(string = SDDS_Malloc(sizeof(*string) * (length + 1))))
-    return (NULL);
-  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0))
-    return (NULL);
+  if (!(string = SDDS_Malloc((size_t)length + 1)))
+    return NULL;
+  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0)) {
+    free(string);
+    return NULL;
+  }
   string[length] = 0;
   return (string);
 }

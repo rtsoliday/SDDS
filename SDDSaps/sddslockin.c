@@ -154,7 +154,8 @@ static void exitAfterPageFailure(SDDS_DATASET *SDDSin, SDDS_DATASET *SDDSout);
 int main(int argc, char **argv) {
   int iArg;
   char *input, *output, *indepName, **depenName, *valuesFile, *valuesColumn;
-  char *frequencyUnits, *indepUnits, *depenUnits, buffer[SDDS_MAXLINE];
+  char *frequencyUnits, *indepUnits, *depenUnits, *buffer;
+  size_t bufferSize = SDDS_MAXLINE;
   SCANNED_ARG *scanned;
   SDDS_DATASET SDDSin, SDDSout, SDDSvalues;
   unsigned long pipeFlags;
@@ -326,6 +327,13 @@ int main(int argc, char **argv) {
     free(depenPatterns);
   }
 
+  /* SDDS6 column names can exceed SDDS_MAXLINE. Include the longest suffix. */
+  for (j = 0; j < depenNames; j++) {
+    size_t required = strlen(depenName[j]) + sizeof("MeanRemoved");
+    if (required > bufferSize)
+      bufferSize = required;
+  }
+  buffer = tmalloc(bufferSize);
   indepUnits = frequencyUnits = NULL;
   if (!SDDS_GetColumnInformation(&SDDSin, "units", &indepUnits, SDDS_GET_BY_NAME, indepName))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
@@ -407,7 +415,7 @@ int main(int argc, char **argv) {
         frequencies = 0;
         break;
       case SEQUENCE_TOO_MANY:
-        snprintf(buffer, sizeof(buffer), "-equispaced spacing gives more than %ld frequencies for the default range "
+        snprintf(buffer, bufferSize, "-equispaced spacing gives more than %ld frequencies for the default range "
                  "of page %ld; give a larger spacing (sddslockin)", MAX_FREQUENCIES, page);
         SDDS_SetError(buffer);
         exitAfterPageFailure(&SDDSin, &SDDSout);
@@ -464,6 +472,7 @@ int main(int argc, char **argv) {
   if (!SDDS_Terminate(&SDDSin) || !SDDS_Terminate(&SDDSout))
     SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   free(frequency);
+  free(buffer);
   free(amplitude);
   free(phase);
   free(y);
@@ -526,7 +535,7 @@ static void lockin(double *x, double **y, long columns, int64_t rows, double fre
   for (j = 0; j < columns; j++) {
     sSum[j] /= rows;
     cSum[j] /= rows;
-    amplitude[j * stride] = 2 * sqrt(sSum[j] * sSum[j] + cSum[j] * cSum[j]);
+    amplitude[j * stride] = 2 * hypot(sSum[j], cSum[j]);
     phase[j * stride] = atan2(cSum[j], sSum[j]);
   }
   free(sSum);

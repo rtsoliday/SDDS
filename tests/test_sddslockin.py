@@ -101,6 +101,28 @@ def test_at_values_recover_amplitude_and_phase(tmp_path, two_tones):
   assert float(parameter(output, "yMeanRemoved")[0]) == 0
 
 
+@pytest.mark.parametrize("amplitude", [1e200, 1e-200])
+def test_finite_amplitude_across_scales(tmp_path, amplitude):
+  source, output = tmp_path / "tone.sdds", tmp_path / "out.sdds"
+  rows = [[0, 0], [1, amplitude], [2, 0], [3, -amplitude]]
+  write_sdds(source, [((), rows)], ["x", "y"])
+  lockin(source, output, "-column=x,y", "-atValues=0.25")
+  assert math.isclose(column(output, "yAmplitude")[0], amplitude, rel_tol=1e-12)
+
+
+def test_long_sdds6_dependent_name(tmp_path):
+  source, output = tmp_path / "long.sdds", tmp_path / "out.sdds"
+  name = "Signal" + "x" * 1200
+  source.write_text('SDDS6\n&parameter name=state, type=enum, enum_values="1:ON" &end\n'
+                    '&column name=t, type=double &end\n'
+                    f'&column name={name}, type=double &end\n'
+                    '&data mode=ascii &end\n1\n4\n0 0\n1 2\n2 0\n3 -2\n')
+  lockin(source, output, "-column=t,Signal*", "-atValues=0.25")
+  assert run("sddsquery", output, "-columnlist").stdout.decode().split() == [
+      "Frequency", name + "Amplitude", name + "Phase"]
+  assert column(output, name + "Amplitude") == pytest.approx([2])
+
+
 def test_output_units_and_layout(tmp_path, two_tones):
   output = tmp_path / "out.sdds"
   lockin(two_tones, output, "-column=x,y", "-atValues=0.05")

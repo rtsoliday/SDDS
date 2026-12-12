@@ -503,6 +503,33 @@ def codes(path, selection):
   return run("sdds2stream", path, selection, "-enumCodes", "-noquotes").stdout.split()
 
 
+@requires_combine_tools
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+@pytest.mark.parametrize("column_major", [0, 1])
+@pytest.mark.parametrize("option,labels,values", [
+  ("2", "ace", [1, 3, 5]),
+  ("1,average", "abcdef", [1, 2, 3, 4, 5, 6]),
+  ("2,average", "bdf", [1.5, 3.5, 5.5]),
+  ("3,median", "cf", [2, 5]),
+  ("2,minimum", "bdf", [1, 3, 5]),
+  ("2,maximum", "bdf", [2, 4, 6]),
+])
+def test_sparse_binary_strings_and_statistics(tmp_path, endian, order, column_major,
+                                              option, labels, values):
+  """The selection and floating-point reductions must agree in every wire order."""
+  source, output = tmp_path / "source.sdds", tmp_path / "combined.sdds"
+  header = ("SDDS3\n&column name=label, type=string &end\n&column name=x, type=double &end\n"
+            f"&data mode=binary, endian={endian}, column_major_order={column_major} &end\n")
+  rows = [(struct.pack(order + "ic", 1, bytes([label])), struct.pack(order + "d", number))
+          for number, label in enumerate(b"abcdef", 1)]
+  groups = zip(*rows) if column_major else rows
+  page = struct.pack(order + "i", len(rows)) + b"".join(b"".join(group) for group in groups)
+  source.write_bytes(header.encode() + page * 2)
+  run("sddscombine", source, output, f"-sparse={option}")
+  assert run("sdds2stream", output, "-columns=label", "-noquotes").stdout.split() == list(labels) * 2
+  assert [float(x) for x in _stream(output, columns="x").split()] == values * 2
+
+
 def dataset(path, encoding="ascii", pages=((10, (10, -1)),), fixed=None,
             name="state", mapping=MAPPING, invalid_kind=None):
   """Encode independent wire fixtures, including appendable ASCII row counts."""

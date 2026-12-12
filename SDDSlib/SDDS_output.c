@@ -405,7 +405,7 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   int32_t rowsPresent32;
   int64_t rowsPresent;
   char *extension;
-  int32_t previousBufferSize;
+  int32_t readStatus;
 
   *rowsPresentReturn = -1;
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_InitializeAppendToPage"))
@@ -472,18 +472,25 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   fprintf(stderr, "Data mode is %s\n", SDDS_data_mode[SDDS_dataset->layout.data_mode.mode - 1]);
 #endif
   SDDS_dataset->pagecount_offset = NULL;
-  previousBufferSize = SDDS_SetDefaultIOBufferSize(0);
   if (!SDDS_dataset->layout.data_mode.no_row_counts) {
-    /* read pages to get to the last page */
-    while (SDDS_ReadPageSparse(SDDS_dataset, 0, 10000, 0, 0) > 0) {
+    /* Get exact ftell offsets without changing the buffer size for other readers.
+     * A zero-size SDDS file buffer still owns a one-byte allocation. */
+    if (SDDS_dataset->layout.data_mode.mode == SDDS_BINARY) {
+      SDDS_dataset->fBuffer.buffer = SDDS_dataset->fBuffer.data = SDDS_Malloc(1);
+      if (!SDDS_dataset->fBuffer.buffer)
+        goto scanError;
+      SDDS_dataset->fBuffer.bufferSize = 0;
+    }
+    while ((readStatus = SDDS_ReadPageSparse(SDDS_dataset, 0, 10000, 0, 0)) > 0) {
       rowCountOffset = SDDS_dataset->rowcount_offset;
       offset = ftell(SDDS_dataset->layout.fp);
-      fseek(SDDS_dataset->layout.fp, rowCountOffset, 0);
+      if (offset < 0 || rowCountOffset < 0 || fseek(SDDS_dataset->layout.fp, rowCountOffset, SEEK_SET) != 0)
+        goto scanError;
 
       if (SDDS_dataset->layout.data_mode.mode == SDDS_BINARY) {
         if (fread(&rowsPresent32, sizeof(rowsPresent32), 1, SDDS_dataset->layout.fp) == 0) {
           SDDS_SetError("Error: row count not present or not correct length");
-          return 0;
+          goto scanError;
         }
         if (SDDS_dataset->swapByteOrder) {
           SDDS_SwapLong(&rowsPresent32);
@@ -491,10 +498,17 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
         if (rowsPresent32 == INT32_MIN) {
           if (fread(&rowsPresent, sizeof(rowsPresent), 1, SDDS_dataset->layout.fp) == 0) {
             SDDS_SetError("Error: row count not present or not correct length");
-            return 0;
+            goto scanError;
           }
           if (SDDS_dataset->swapByteOrder) {
             SDDS_SwapLong64(&rowsPresent);
+          }
+          /* For small counts the update routines write one 32-bit word.
+           * Preserve the extended-count marker and update only the low word. */
+          if (rowsPresent <= INT32_MAX) {
+            rowCountOffset += sizeof(rowsPresent32);
+            if (SDDS_IsBigEndianMachine() != SDDS_dataset->swapByteOrder)
+              rowCountOffset += sizeof(rowsPresent32);
           }
         } else {
           rowsPresent = rowsPresent32;
@@ -506,22 +520,23 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
           fprintf(stderr, "buffer for row count data: >%s<\n", buffer);
 #endif
           SDDS_SetError("Unable to initialize input--row count not present or not correct length (SDDS_InitializeAppendToPage)");
-          SDDS_SetDefaultIOBufferSize(previousBufferSize);
-          return 0;
+          goto scanError;
         }
       }
-      fseek(SDDS_dataset->layout.fp, offset, 0);
+      if (fseek(SDDS_dataset->layout.fp, offset, SEEK_SET) != 0)
+        goto scanError;
 #ifdef DEBUG
       fprintf(stderr, "%" PRId64 " rows present\n", rowsPresent);
 #endif
     }
-    if (rowCountOffset == -1) {
-      SDDS_SetDefaultIOBufferSize(previousBufferSize);
-      SDDS_SetError("Unable to initialize input--problem finding row count offset (SDDS_InitializeAppendToPage)");
-      return 0;
-    }
+    /* The row limit can stop a scan before EOF, and a sparse read can seek
+     * past EOF while discarding the last row. Neither is safe to append to. */
+    offset = ftell(SDDS_dataset->layout.fp);
+    if (readStatus == 0 || rowCountOffset == -1 || offset < 0 || ferror(SDDS_dataset->layout.fp) ||
+        (SDDS_dataset->layout.data_mode.mode == SDDS_BINARY && !feof(SDDS_dataset->layout.fp)) ||
+        fseek(SDDS_dataset->layout.fp, 0, SEEK_END) != 0 || ftell(SDDS_dataset->layout.fp) != offset)
+      goto scanError;
   }
-  SDDS_SetDefaultIOBufferSize(previousBufferSize);
   SDDS_dataset->fBuffer.bytesLeft = SDDS_dataset->fBuffer.bufferSize;
 
 #ifdef DEBUG
@@ -558,6 +573,11 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
   SDDS_dataset->layout.layout_written = 1; /* its already in the file */
   SDDS_dataset->mode = SDDS_WRITEMODE;     /*writing */
   return 1;
+
+scanError:
+  SDDS_SetError("Unable to read complete last page (SDDS_InitializeAppendToPage)");
+  SDDS_Terminate(SDDS_dataset);
+  return 0;
 }
 
 /**
@@ -1204,8 +1224,11 @@ int32_t SDDS_WriteLayout(SDDS_DATASET *SDDS_dataset) {
         return 0;
       }
 
+      if (fflush(fp) != 0 || ferror(fp)) {
+        SDDS_SetError("Unable to flush layout (SDDS_WriteLayout)");
+        return 0;
+      }
       layout->layout_written = 1;
-      fflush(fp);
     }
 #if defined(zLib)
   }

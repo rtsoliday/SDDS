@@ -66,7 +66,7 @@ sddsmakedataset [<outputFile> | -pipe=out]
   \item \verb|-ascii| --- Output the file in ASCII mode; default is binary.
   \item \verb|-description| --- Description of output file.
   \item \verb|-contents| --- Contents of the description.  It is written only if \verb|-description| is also given; otherwise a warning is printed.
-  \item \verb|-append[=merge]| --- Append the data to an existing file as a new page.  With \verb|merge|, add the rows to the last page instead.  The parameters, columns, and arrays must match those of the file, and each enum must have the same mapping as in the file.
+  \item \verb|-append[=merge]| --- Append the data to an existing file as a new page.  With \verb|merge|, add the rows to the last page instead.  A read error during the merge scan prevents the update.  The parameter, column, and array names and types must match those of the file.  Arrays must be one-dimensional and each enum must have the same mapping as in the file.
   \item \verb+-majorOrder=row|column+ --- Write the column data in row-major or column-major order.
 \end{itemize}
 \item \textbf{see also:}

@@ -169,19 +169,39 @@ example from an activated Conda compiler package) are ignored, so the platform
 defaults are always used. Override them on the make command line, for example
 `make -j CC=clang`, or add flags with `EXTRA_CFLAGS`/`EXTRA_CXXFLAGS`.
 
+### Building Linux x86-64 RPMs
+
+The default Linux build can embed APS compatibility paths for local deployments.
+For distribution, use a clean checkout with the system GSL, OpenSSL, Qt 5 Data
+Visualization, LAPACK and BLAS development packages, Tcl and `rpmbuild`.
+Clear the site paths at build time so RPM can check the binaries normally.
+
+```sh
+make clean
+make -j GSL_COMPAT_LIB_DIR= OPENSSL_COMPAT_LIB_DIR= QT5_DATAVISUALIZATION_COMPAT_LIB= MKLROOT=
+cd rpm
+tclsh build.tcl
+```
+
+Run the packaging step in a dedicated build account or with an isolated
+`HOME`. It initializes `~/.rpmmacros` and replaces the SDDS staging directories
+under `~/rpmbuild`. Check the exit status and confirm that both `SDDSToolKit`
+and `SDDSToolKit-devel` were built in `~/rpmbuild/RPMS/x86_64/`.
+
 ## Usage
 
 ### Writing an SDDS File
-The `sdds_write_demo.c` program demonstrates how to write an SDDS file:
+Run the C demo in a scratch directory. It writes `example.sdds` in the
+current directory and ignores command-line arguments.
 ```sh
-./sdds_write_demo output.sdds
+sdds_write_demo
 ```
 It creates a file with various **parameters, arrays, and columns**.
 
 ### Reading an SDDS File
-To read an SDDS file and print its contents:
+Read the example from the same directory with the toolkit binaries on `PATH`.
 ```sh
-./sdds_read_demo input.sdds
+sdds_read_demo example.sdds
 ```
 This will print the parameters, arrays, and column values for each page in the SDDS file.
 

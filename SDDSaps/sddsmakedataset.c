@@ -141,7 +141,8 @@ char *USAGE =
   "    -contents=<string>\n"
   "        Provide contents of the description.\n\n"
   "    -append[=merge]\n"
-  "        Append data to an existing file. Use 'merge' to append to the current page.\n\n"
+  "        Append a page, or use 'merge' to add rows to the last complete page.\n"
+  "        Names and types must match, including enum mappings.\n\n"
   "    -majorOrder=row|column\n"
   "        Specify output file in row or column major order.\n\n"
   "<outputFile>\n"
@@ -546,7 +547,7 @@ int main(int argc, char **argv) {
       }
     }
     if (!SDDS_WriteLayout(&outTable))
-      SDDS_PrintErrors(stdout, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
+      SDDS_PrintErrors(stderr, SDDS_VERBOSE_PrintErrors | SDDS_EXIT_PrintErrors);
   }
   if (append == 1) {
     /* Append */
@@ -561,30 +562,35 @@ int main(int argc, char **argv) {
   if (append) {
     for (i = 0; i < parameters; i++) {
       int32_t index = SDDS_GetParameterIndex(&outTable, parameter[i]->name);
-      if (index >= 0 && (outTable.layout.parameter_definition[index].type == SDDS_ENUM || parameter[i]->type == SDDS_ENUM)) {
+      if (index >= 0 && outTable.layout.parameter_definition[index].type != parameter[i]->type)
+        SDDS_Bomb("Append requires identical parameter types");
+      if (index >= 0 && parameter[i]->type == SDDS_ENUM) {
         SDDS_ENUM_DEFINITION *mapping = SDDS_CreateEnumDefinition(parameter[i]->enum_values);
-        int compatible = outTable.layout.parameter_definition[index].type == parameter[i]->type &&
-            SDDS_EnumDefinitionsEqual(mapping, outTable.layout.parameter_definition[index].enum_definition);
+        int compatible = SDDS_EnumDefinitionsEqual(mapping, outTable.layout.parameter_definition[index].enum_definition);
         SDDS_FreeEnumDefinition(mapping);
         if (!compatible) SDDS_Bomb("Append requires identical enum mappings; use explicit remapping first");
       }
     }
     for (i = 0; i < columns; i++) {
       int32_t index = SDDS_GetColumnIndex(&outTable, column[i]->name);
-      if (index >= 0 && (outTable.layout.column_definition[index].type == SDDS_ENUM || column[i]->type == SDDS_ENUM)) {
+      if (index >= 0 && outTable.layout.column_definition[index].type != column[i]->type)
+        SDDS_Bomb("Append requires identical column types");
+      if (index >= 0 && column[i]->type == SDDS_ENUM) {
         SDDS_ENUM_DEFINITION *mapping = SDDS_CreateEnumDefinition(column[i]->enum_values);
-        int compatible = outTable.layout.column_definition[index].type == column[i]->type &&
-            SDDS_EnumDefinitionsEqual(mapping, outTable.layout.column_definition[index].enum_definition);
+        int compatible = SDDS_EnumDefinitionsEqual(mapping, outTable.layout.column_definition[index].enum_definition);
         SDDS_FreeEnumDefinition(mapping);
         if (!compatible) SDDS_Bomb("Append requires identical enum mappings; use explicit remapping first");
       }
     }
     for (i = 0; i < arrays; i++) {
       int32_t index = SDDS_GetArrayIndex(&outTable, array[i]->name);
-      if (index >= 0 && (outTable.layout.array_definition[index].type == SDDS_ENUM || array[i]->type == SDDS_ENUM)) {
+      if (index >= 0 && outTable.layout.array_definition[index].type != array[i]->type)
+        SDDS_Bomb("Append requires identical array types");
+      if (index >= 0 && outTable.layout.array_definition[index].dimensions != 1)
+        SDDS_Bomb("Append requires one-dimensional arrays");
+      if (index >= 0 && array[i]->type == SDDS_ENUM) {
         SDDS_ENUM_DEFINITION *mapping = SDDS_CreateEnumDefinition(array[i]->enum_values);
-        int compatible = outTable.layout.array_definition[index].type == array[i]->type &&
-            SDDS_EnumDefinitionsEqual(mapping, outTable.layout.array_definition[index].enum_definition);
+        int compatible = SDDS_EnumDefinitionsEqual(mapping, outTable.layout.array_definition[index].enum_definition);
         SDDS_FreeEnumDefinition(mapping);
         if (!compatible) SDDS_Bomb("Append requires identical enum mappings; use explicit remapping first");
       }

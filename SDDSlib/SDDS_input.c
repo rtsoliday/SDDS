@@ -1557,6 +1557,7 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
   FILE *fp;
   char termBuffer[16384];
   int32_t terminateMode;
+  int32_t success = 1;
 #if SDDS_MPI_IO
   if (SDDS_dataset->parallel_io)
     return SDDS_MPI_Terminate(SDDS_dataset);
@@ -1572,9 +1573,12 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
     if (SDDS_dataset->layout.gzfp && layout->filename) {
       if ((SDDS_dataset->writing_page) && (SDDS_dataset->layout.data_mode.fixed_row_count)) {
         if (!SDDS_UpdateRowCount(SDDS_dataset))
-          return (0);
+          success = 0;
       }
-      gzclose(SDDS_dataset->layout.gzfp);
+      if (gzclose(SDDS_dataset->layout.gzfp) != Z_OK) {
+        SDDS_SetError("Unable to close gzip stream (SDDS_Terminate)");
+        success = 0;
+      }
     }
   } else {
 #endif
@@ -1582,15 +1586,18 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
       if (SDDS_dataset->layout.lzmafp && layout->filename) {
         if ((SDDS_dataset->writing_page) && (SDDS_dataset->layout.data_mode.fixed_row_count)) {
           if (!SDDS_UpdateRowCount(SDDS_dataset))
-            return (0);
+            success = 0;
         }
-        lzma_close(SDDS_dataset->layout.lzmafp);
+        if (lzma_close(SDDS_dataset->layout.lzmafp) != 0) {
+          SDDS_SetError("Unable to close LZMA stream (SDDS_Terminate)");
+          success = 0;
+        }
       }
     } else {
       if (fp && layout->filename) {
         if ((SDDS_dataset->writing_page) && (SDDS_dataset->layout.data_mode.fixed_row_count)) {
           if (!SDDS_UpdateRowCount(SDDS_dataset))
-            return (0);
+            success = 0;
         }
         if (layout->popenUsed) {
           while (fread(termBuffer, sizeof(*termBuffer), 16384, fp)) {
@@ -1602,7 +1609,11 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
         pclose(fp);
 #endif
         } else {
-          fclose(fp);
+          int writeError = SDDS_dataset->mode == SDDS_WRITEMODE && ferror(fp);
+          if (fclose(fp) != 0 || writeError) {
+            SDDS_SetError("Unable to close file (SDDS_Terminate)");
+            success = 0;
+          }
         }
       }
     }
@@ -1801,7 +1812,7 @@ int32_t SDDS_Terminate(SDDS_DATASET *SDDS_dataset) {
 #if DEBUG
   fprintf(stderr, "done\n");
 #endif
-  return (1);
+  return success;
 }
 
 /**

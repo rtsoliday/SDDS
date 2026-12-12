@@ -29,7 +29,8 @@
   \item \textbf{synopsis:}
     \begin{verbatim}
     sddscombine [inputFileList] [outputFile] [-pipe[=input][,output]]
-               [-merge=parameterName] [-overWrite] [-sparse=integer]
+               [-merge=parameterName] [-overWrite]
+               [-sparse=integer[,{average|median|minimum|maximum}]]
                [-collapse] [-append] [-recover[=clip]]
                [-delete={columns | parameters | arrays},matchingString[,...]]
                [-retain={columns | parameters | arrays},matchingString[,...]]
@@ -44,7 +45,11 @@
       \item \verb|-pipe[=input][,output]| --- The standard SDDS Toolkit pipe option.
       \item \verb|-merge=parameterName| --- Specifies that all pages of all files are to be merged into a single page of the output file. If a \verb|parameterName| is given, successive pages are merged only if the value of the named parameter is the same.
       \item \verb|-overWrite| --- Forces \verb|sddscombine| to overwrite \emph{outputFile} if it exists.
-      \item \verb|-sparse=integer| --- Specifies sparsing the tabular data in the input to retain only every \emph{integer}-th row.
+      \item \verb|-sparse=integer| --- Retain the first row and then every \emph{integer}-th row.
+      With \verb|,average|, \verb|,median|, \verb|,minimum|, or \verb|,maximum|,
+      reduce each complete group of \emph{integer} rows to one row. Apply the statistic
+      to floating-point columns and take other values from the group's last row.
+      Omit any incomplete group at the end of a page.
       \item \verb|-collapse| --- Specifies collapsing the data, as done by \verb|sddscollapse|.
       \item \verb|-append| --- Appends to the first input file. With \verb|-merge|, rows are appended to its last page; a change in an enum merge key starts a new page.
       \item \verb|-recover[=clip]| --- Keeps recoverable data from corrupted input and continues with later input files. With \verb|clip|, the corrupted page is discarded. Read errors handled by recovery are reported as warnings.

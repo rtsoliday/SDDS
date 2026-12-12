@@ -353,8 +353,10 @@ endif
 endif
 
 # Linear algebra: Intel MKL with LP64 integers, otherwise LAPACK and BLAS.
+ifeq ($(strip $(MKLROOT)),)
 ifneq ($(wildcard /usr/local/oag/3rdParty/intel/oneapi/mkl/latest),)
   MKLROOT = /usr/local/oag/3rdParty/intel/oneapi/mkl/latest
+endif
 endif
 ifneq ($(MKLROOT),)
   MKL_CFLAG = -DMKL
