@@ -683,7 +683,7 @@ class LzmaStream final : public Stream {
     stream_ = LZMA_STREAM_INIT;
     lzma_ret result = LZMA_OK;
     if (!writable_) {
-      result = lzma_auto_decoder(&stream_, UINT64_MAX, 0);
+      result = lzma_auto_decoder(&stream_, UINT64_MAX, LZMA_CONCATENATED);
     } else if (alone) {
       lzma_options_lzma filters{};
       if (lzma_lzma_preset(&filters, preset)) result = LZMA_OPTIONS_ERROR;
@@ -910,7 +910,7 @@ class LzmaCodecStream final : public Stream {
     codec_ = LZMA_STREAM_INIT;
     lzma_ret result = LZMA_OK;
     if (!writable_) {
-      result = lzma_auto_decoder(&codec_, UINT64_MAX, 0);
+      result = lzma_auto_decoder(&codec_, UINT64_MAX, LZMA_CONCATENATED);
     } else if (alone) {
       lzma_options_lzma options{};
       if (lzma_lzma_preset(&options, preset)) result = LZMA_OPTIONS_ERROR;

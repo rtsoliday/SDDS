@@ -26,6 +26,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <lzma.h>
 
 namespace {
 
@@ -120,6 +121,38 @@ void selectiveIoAndIndex(const std::filesystem::path &path,
   page = reader.next();
   assert(page && page->number() == 2);
   reader.close();
+}
+
+/** @brief A page split across XZ streams must reach both file and memory readers. */
+void concatenatedXz(const std::filesystem::path &path) {
+  std::vector<std::uint8_t> bytes;
+  for (const std::string part : {"SDDS1\n&column name=x, type=long &end\n&data mode=ascii &end\n2\n1\n", "2\n"}) {
+    lzma_stream stream = LZMA_STREAM_INIT;
+    const auto init = lzma_easy_encoder(&stream, 1, LZMA_CHECK_CRC32);
+    assert(init == LZMA_OK);
+    std::uint8_t buffer[256];
+    stream.next_in = reinterpret_cast<const std::uint8_t *>(part.data());
+    stream.avail_in = part.size();
+    stream.next_out = buffer;
+    stream.avail_out = sizeof(buffer);
+    const auto result = lzma_code(&stream, LZMA_FINISH);
+    assert(result == LZMA_STREAM_END);
+    bytes.insert(bytes.end(), buffer, buffer + sizeof(buffer) - stream.avail_out);
+    lzma_end(&stream);
+  }
+  {
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+  }
+  auto check = [](sdds::Reader reader) {
+    auto page = reader.next();
+    assert(page && (page->columnAs<std::int32_t>("x") == std::vector<std::int32_t>{1, 2}));
+    assert(!reader.next());
+  };
+  check(sdds::Reader::open(path));
+  sdds::ReaderOptions options;
+  options.compression = sdds::Compression::Xz;
+  check(sdds::Reader::fromSource(sdds::inputFromMemory(bytes.data(), bytes.size()), "memory", options));
 }
 
 void memoryAndStreamIo() {
@@ -618,6 +651,7 @@ int main(int argc, char **argv) {
   std::filesystem::create_directories(directory);
   selectiveIoAndIndex(directory / "selective.sdds", directory / "last-rows.sdds");
   memoryAndStreamIo();
+  concatenatedXz(directory / "concatenated.sdds.xz");
   sourceCapabilities(directory / "selective.sdds", directory / "raw-output.bin");
   headerlessIo(directory / "headerless.dat");
   disconnectReconnectAndLocks(directory / "reconnect.sdds",

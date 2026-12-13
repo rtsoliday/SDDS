@@ -4102,15 +4102,14 @@ void SDDS_SwapDouble(double *data) {
  *       properly aligned long double. The size of long double may vary between different systems.
  */
 void SDDS_SwapLongDouble(long double *data) {
-  long double copy;
-  short i, j;
-  copy = *data;
-  if (LDBL_DIG == 18) {
-    for (i = 0, j = 11; i < 12; i++, j--)
-      *(((char *)data) + i) = *(((char *)&copy) + j);
-  } else {
-    for (i = 0, j = 7; i < 8; i++, j--)
-      *(((char *)data) + i) = *(((char *)&copy) + j);
+  /* SDDS reverses 12 bytes for x87. A floating-point load/store can discard
+     bytes 10 and 11, which hold significand bits in the opposite byte order. */
+  unsigned char *bytes = (unsigned char *)data;
+  int i, j;
+  for (i = 0, j = LDBL_DIG == 18 ? 11 : 7; i < j; i++, j--) {
+    unsigned char tmp = bytes[i];
+    bytes[i] = bytes[j];
+    bytes[j] = tmp;
   }
 }
 

@@ -106,13 +106,8 @@ def test_contour_label_formats_for_a_double_are_accepted(tmp_path, format):
   assert len(labelled) > len(plain), messages
 
 
-def time_label_extent(path, plane):
-  """Size of the tick labels drawn just outside the lower (x) or left (y) border.
-
-  For the x plane this is the height of the row of labels; for the y plane, the
-  width of the column of labels.  Only the group of strokes next to the border is
-  measured, so the axis title further out is ignored.
-  """
+def time_label_height(path, plane, ticks):
+  """Minimum height of a major tick label as a fraction of the plot height."""
   segments = stroke_segments(path)
   horizontal = [s for s in segments if s[1] == s[3] and abs(s[2] - s[0]) > 1000]
   vertical = [s for s in segments if s[0] == s[2] and abs(s[3] - s[1]) > 1000]
@@ -121,21 +116,28 @@ def time_label_extent(path, plane):
   if plane == "x":
     near = [s for s in segments if max(s[1], s[3]) < bottom and min(s[0], s[2]) >= left - 200
             and max(s[0], s[2]) <= right + 200]
-    coordinates = sorted({c for s in near for c in (s[1], s[3])}, reverse=True)
-    span = top - bottom
   else:
     near = [s for s in segments if max(s[0], s[2]) < left and min(s[1], s[3]) >= bottom - 200
             and max(s[1], s[3]) <= top + 200]
-    coordinates = sorted({c for s in near for c in (s[0], s[2])}, reverse=True)
-    span = right - left
-  if not coordinates:
-    return 0.0
-  group = [coordinates[0]]
+  # Keep the group of strokes nearest the border, excluding the axis title.
+  axis = 0 if plane == "x" else 1
+  points = [point for s in near for point in (s[:2], s[2:])]
+  coordinates = sorted({p[1 - axis] for p in points}, reverse=True)
+  assert coordinates, "missing tick labels"
+  limit = coordinates[0]
   for value in coordinates[1:]:
-    if group[-1] - value > 40:
+    if limit - value > 40:
       break
-    group.append(value)
-  return (group[0] - group[-1]) / span
+    limit = value
+  # A single-digit hour is narrower than a two-digit hour at the same size.
+  # Measure each label separately so a missing label also fails the check.
+  radius = min(b - a for a, b in zip(ticks, ticks[1:])) / 2
+  heights = []
+  for tick in ticks:
+    ys = [p[1] for p in points if p[1 - axis] >= limit and abs(p[axis] - tick) < radius]
+    assert ys, f"missing label at {tick}"
+    heights.append(max(ys) - min(ys))
+  return min(heights) / (top - bottom)
 
 
 def major_ticks(path, plane):
@@ -166,22 +168,21 @@ def test_long_time_axes_get_readable_year_labels(tmp_path, start, years, plane):
   columns = "Time,value" if plane == "x" else "value,Time"
   run(SDDSPLOT, data, f"-column={columns}", f"-ticks={plane}time",
       "-device=postscript", f"-output={output}")
-  extent = time_label_extent(output, plane)
-  # Readable labels are a few percent of the plot; one-year ticks over 40 years gave 0.6%
-  # (x) and 3% (y) of it, and over 120 years 0.2% and 1%.
-  assert extent >= (0.02 if plane == "x" else 0.05), extent
   # Labelled ticks fall on whole multiples of a multi-year spacing.  An axis starting
   # in 1905 must not get a tick from a year before 1900, which mktime() may reject.
   ticks = major_ticks(output, plane)
   assert 3 <= len(ticks) <= 8, ticks
+  assert time_label_height(output, plane, ticks) >= 0.02
   gaps = [b - a for a, b in zip(ticks, ticks[1:])]
   assert max(gaps) - min(gaps) <= 0.02 * max(gaps), ticks
 
 
 @needs_plot
 @pytest.mark.parametrize("plane", ["x", "y"])
-def test_short_time_axes_keep_their_labels(tmp_path, plane):
+@pytest.mark.parametrize("zone", ["UTC", "America/Chicago", "America/Los_Angeles"])
+def test_short_time_axes_keep_their_labels(tmp_path, monkeypatch, plane, zone):
   """A few hours still uses the hour/minute labels."""
+  monkeypatch.setenv("TZ", zone)
   start = 1000000000
   data, output = tmp_path / "time.sdds", tmp_path / "time.ps"
   run(SDDSMAKEDATASET, data, "-ascii", "-column=Time,type=double", f"-data={start},{start + 4 * 3600}",
@@ -189,4 +190,6 @@ def test_short_time_axes_keep_their_labels(tmp_path, plane):
   columns = "Time,value" if plane == "x" else "value,Time"
   run(SDDSPLOT, data, f"-column={columns}", f"-ticks={plane}time",
       "-device=postscript", f"-output={output}")
-  assert time_label_extent(output, plane) >= (0.02 if plane == "x" else 0.05)
+  ticks = major_ticks(output, plane)
+  assert len(ticks) == 4, ticks
+  assert time_label_height(output, plane, ticks) >= 0.02

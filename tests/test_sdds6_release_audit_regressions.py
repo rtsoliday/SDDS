@@ -1,7 +1,9 @@
 """Regressions for the SDDS 6.0.0 release-audit blockers."""
 
+import ctypes
 import gzip
 import lzma
+import platform
 import struct
 import subprocess
 from pathlib import Path
@@ -26,6 +28,36 @@ def stream(path, *args):
 
 
 COMPRESSIONS = [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)]
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+def test_blank_array_dimension_is_not_eof(tmp_path, suffix, compress):
+  source = tmp_path / f"arrays.sdds{suffix}"
+  first = b"SDDS1\n&array name=a, type=long &end\n&data mode=ascii &end\n1\n5\n"
+  source.write_bytes(compress(first + b"1\n6\n"))
+  assert stream(source, "-array=a") == ["5", "6"]
+  source.write_bytes(compress(first + b"\n1\n6\n"))
+  result = run("sddscheck", source, "-failOnError", check=False)
+  assert result.returncode == 1 and result.stdout.strip() == "corrupted"
+
+
+@pytest.mark.parametrize("mode", ["ascii", "binary"])
+@pytest.mark.parametrize("padding", [0, 8, 40960])
+def test_concatenated_xz(tmp_path, mode, padding):
+  """A stream boundary may split a value or fall exactly at an input refill."""
+  source = tmp_path / "pages.sdds.xz"
+  header = f"SDDS6\n&column name=x, type=long &end\n&data mode={mode}, endian=little &end\n"
+  data = b"1\n42\n1\n73\n" if mode == "ascii" else struct.pack("<iiii", 1, 42, 1, 73)
+  first = lzma.compress(header.encode() + data[:-2])
+  if padding == 40960:  # LZMA_BUF_SIZE
+    padding -= len(first)
+  first += bytes(padding)
+  second = lzma.compress(data[-2:])
+  source.write_bytes(first + second + bytes(4))
+  assert stream(source, "-column=x") == ["42", "73"]
+  for tail in (second + b"junk", second + b"\0", second[:-1], second[:-12]):
+    source.write_bytes(first + tail)
+    assert run("sddscheck", source, "-failOnError", check=False).returncode == 1
 
 
 @pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
@@ -118,6 +150,41 @@ def test_failed_backup_preserves_original(tmp_path):
   Path(str(source) + "~").mkdir()
   assert run("sddsconvert", source, "-ascii", check=False).returncode != 0
   assert source.read_bytes() == before
+
+
+@pytest.mark.skipif(ctypes.sizeof(ctypes.c_longdouble) != 16 or platform.machine().lower() not in ("x86_64", "amd64"),
+                    reason="requires padded x87 long doubles")
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS + [(".lzma", lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE))])
+@pytest.mark.parametrize("endian,order", [("little", "<"), ("big", ">")])
+@pytest.mark.parametrize("column_major", [0, 1])
+def test_x87_significand_bytes(tmp_path, monkeypatch, suffix, compress, endian, order, column_major):
+  """The last two bytes of a reversed x87 value contain the low significand bits."""
+  source = tmp_path / f"extended.sdds{suffix}"
+  header = ("SDDS4\n&parameter name=p, type=longdouble &end\n"
+            "&array name=a, type=longdouble &end\n&column name=x, type=longdouble &end\n"
+            "&column name=y, type=long &end\n"
+            f"&data mode=binary, endian={endian}, column_major_order={column_major} &end\n")
+
+  def extended(low):
+    raw = struct.pack("<QHxx", (1 << 63) | low, 0x3fff)
+    return (raw if endian == "little" else raw[::-1]) + bytes(4)
+
+  one, precise = extended(0), extended(0x1234)
+  count = struct.pack(order + "i", 2)
+  columns = one + precise + count * 2 if column_major else one + count + precise + count
+  source.write_bytes(compress(header.encode() + count + precise + count + one + precise + columns))
+  expected = ["1.000000000000000000e+00", "1.000000000000000505e+00"]
+  assert stream(source, "-parameter=p") == expected[1:]
+  assert stream(source, "-array=a") == expected
+  assert stream(source, "-column=x") == expected
+
+  # Compare the exact 80-bit payloads independently of decimal formatting.
+  monkeypatch.setenv("SDDS_OUTPUT_ENDIANESS", "little")
+  output = tmp_path / "little.sdds"
+  run("sddsconvert", source, output, "-binary", "-majorOrder=column")
+  page = output.read_bytes()[-96:]
+  for offset, low in [(4, 0x1234), (24, 0), (40, 0x1234), (56, 0), (72, 0x1234)]:
+    assert page[offset:offset + 10] == struct.pack("<QH", (1 << 63) | low, 0x3fff)
 
 
 @pytest.mark.skipif(not (IS_WINDOWS or IS_DARWIN_ARM64), reason="requires 64-bit native long doubles")

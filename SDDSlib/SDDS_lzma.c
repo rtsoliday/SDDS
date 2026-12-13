@@ -105,7 +105,7 @@ void *lzma_open(const char *path, const char *mode) {
 #if LZMA_VERSION <= UINT32_C(49990030)
     ret = lzma_auto_decoder(&lf->str, NULL, NULL);
 #else
-    ret = lzma_auto_decoder(&lf->str, -1, 0);
+    ret = lzma_auto_decoder(&lf->str, -1, LZMA_CONCATENATED);
 #endif
     lf->str.avail_in = 0;
   } else {
@@ -160,44 +160,45 @@ int lzma_close(struct lzmafile *file) {
   return ret;
 }
 
-/* lzma_read attempts to read up to 'count' bytes from the 
+/** @brief Decode one step for both binary and line-oriented input. */
+static int decodeInput(struct lzmafile *file) {
+  lzma_stream *str = &file->str;
+  lzma_ret ret;
+  if (!str->avail_in && !feof(file->fp)) {
+    str->avail_in = fread(file->rdbuf, 1, BUF_SIZE, file->fp);
+    if (ferror(file->fp))
+      return 0;
+    str->next_in = file->rdbuf;
+  }
+  /* Only FINISH at physical EOF lets liblzma verify the final trailer and
+     padding, including when a stream ends exactly on a buffer boundary. */
+  ret = lzma_code(str, feof(file->fp) ? LZMA_FINISH : LZMA_RUN);
+  if (ret == LZMA_STREAM_END)
+    file->streamEnd = 1;
+  else if (ret != LZMA_OK) {
+    fprintf(stderr, "LZMA decoding failed: %d\n", ret);
+    return 0;
+  }
+  return 1;
+}
+
+/* lzma_read attempts to read up to 'count' bytes from the
    lzmafile pointer into the buffer 'buf'. On success, the 
    number of bytes is returned. On error, -1 is returned. 
    The 'buf' variable is not terminated by '\0'. */
 long lzma_read(struct lzmafile *file, void *buf, size_t count) {
-  int ret;
   lzma_stream *lstr;
   if (file->mode != 'r')
     return -1;
-  if (file->streamEnd)
-    return 0;
 
   lstr = &file->str;
   lstr->next_out = buf;
   lstr->avail_out = count;
 
   /* decompress until EOF or output buffer is full */
-  while (lstr->avail_out) {
-    if (lstr->avail_in == 0) {
-      /* refill input buffer */
-      ret = fread(file->rdbuf, 1, BUF_SIZE, file->fp);
-      if (ret == 0) {
-        break; /* EOF */
-      }
-      lstr->next_in = file->rdbuf; /* buffer containing lzma data just read */
-      lstr->avail_in = ret;        /* number of bytes read */
-    }
-    ret = lzma_code(lstr, LZMA_RUN);
-    /* this fills up lstr->next_out and decreases lstr->avail_out */
-    /* it also emptys lstr->next_in and decreases lstr->avail_in */
-    if (ret != LZMA_OK && ret != LZMA_STREAM_END) {
-      fprintf(stderr, "lzma_read error: decoding failed: %d\n", ret);
+  while (lstr->avail_out && !file->streamEnd) {
+    if (!decodeInput(file))
       return -1;
-    }
-    if (ret == LZMA_STREAM_END) {
-      file->streamEnd = 1;
-      break; /* EOF */
-    }
   }
   return count - lstr->avail_out; /* length of buf that has valid data */
 }
@@ -209,7 +210,6 @@ long lzma_read(struct lzmafile *file, void *buf, size_t count) {
    last character in the buffer. Returns 's' on success and NULL on
    error. */
 char *lzma_gets(char *s, int size, struct lzmafile *file) {
-  int ret;
   int i = 0;
   lzma_stream *lstr;
   if (file->mode != 'r' || file->streamEnd)
@@ -223,40 +223,16 @@ char *lzma_gets(char *s, int size, struct lzmafile *file) {
   lstr->next_out = (void *)s;
 
   /* decompress until newline or EOF or output buffer is full */
-  while (1) {
-    if (lstr->avail_in == 0) {
-      /* refill input buffer */
-      ret = fread(file->rdbuf, 1, BUF_SIZE, file->fp);
-      if (ret == 0) {
-        break; /* EOF */
-      }
-      lstr->next_in = file->rdbuf; /* buffer containing lzma data just read */
-      lstr->avail_in = ret;        /* number of bytes read */
-    }
-    if (i + 1 == size) {
-      s[i] = '\0';
-      break;
-    }
+  while (i + 1 < size && !file->streamEnd) {
     lstr->avail_out = 1;
-    ret = lzma_code(lstr, LZMA_RUN);
-    /* this fills up lstr->next_out and decreases lstr->avail_out */
-    /* it also emptys lstr->next_in and decreases lstr->avail_in */
-    if (ret != LZMA_OK && ret != LZMA_STREAM_END) {
-      fprintf(stderr, "lzma_gets error: decoding failed: %d\n", ret);
+    if (!decodeInput(file))
       return NULL;
-    }
-    // A decoder call may consume only compression metadata and produce no
-    // character. Count only bytes actually written, as fgets does.
-    if (ret == LZMA_STREAM_END)
-      file->streamEnd = 1;
+    /* A decoder call may consume only compression metadata. */
     if (lstr->avail_out == 0) {
       ++i;
-      s[i] = '\0';
       if (s[i - 1] == '\n')
         break;
     }
-    if (ret == LZMA_STREAM_END)
-      break;
   }
   // Returning an empty string at EOF makes header readers loop forever.
   s[i] = '\0';
