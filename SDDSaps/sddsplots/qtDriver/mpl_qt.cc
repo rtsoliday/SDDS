@@ -20,9 +20,11 @@ static bool isEqualAspectArgument(const char *arg) {
 }
 #endif
 
-#include <unistd.h>
-#ifndef _WIN32
-#  include <fcntl.h>
+#include <fcntl.h>
+#ifdef _WIN32
+#  include <io.h>
+#else
+#  include <unistd.h>
 #endif
 
 #include <QLocalServer>
@@ -278,10 +280,30 @@ static bool parseTicksettingsArgument(int argc, char **argv, int &index,
   return true;
 }
 
+static bool openPlotData(QFile &file, QIODevice::OpenMode mode) {
+#ifdef _WIN32
+  // SDDS Windows producers pass an inherited, delete-on-close file handle.
+  if (file.fileName().startsWith(":mpl:")) {
+    bool valid;
+    auto handle = file.fileName().mid(5).toULongLong(&valid);
+    if (!valid || GetFileType(reinterpret_cast<HANDLE>(handle)) != FILE_TYPE_DISK)
+      return false;
+    int fd = _open_osfhandle(static_cast<intptr_t>(handle), _O_RDONLY | _O_BINARY);
+    if (fd < 0)
+      return false;
+    if (file.open(fd, mode, QFileDevice::AutoCloseHandle))
+      return true;
+    _close(fd);
+    return false;
+  }
+#endif
+  return file.open(mode);
+}
+
 static bool loadGridData(const char *filename, Plot3DGridData &data,
                          QString *errorMessage = nullptr) {
   QFile dataFile(filename);
-  if (!dataFile.open(QIODevice::ReadOnly)) {
+  if (!openPlotData(dataFile, QIODevice::ReadOnly)) {
     if (errorMessage)
       *errorMessage =
           QStringLiteral("Unable to open %1").arg(QString::fromUtf8(filename));
@@ -881,8 +903,6 @@ static QWidget *run3dBar(const char *filename, const char *xlabel,
   }
   graph->columnAxis()->setLabels(xLabels);
   graph->rowAxis()->setLabels(yLabels);
-  if (yFlip)
-    ;
   QT_DATAVIS_NAMESPACE::QBarDataArray *dataArray = new QT_DATAVIS_NAMESPACE::QBarDataArray;
   dataArray->reserve(ny);
   double zmin = DBL_MAX, zmax = -DBL_MAX;
@@ -1111,7 +1131,7 @@ static QWidget *run3dScatter(const char *filename, const char *xlabel,
     graph->axisY()->setLabelFormat("");
   }
   QFile dataFile(filename);
-  if (!dataFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+  if (!openPlotData(dataFile, QIODevice::ReadOnly | QIODevice::Text)) {
     fprintf(stderr, "Unable to open %s\n", filename);
     return NULL;
   }
@@ -1735,25 +1755,50 @@ static void makeWindowVisible(QMainWindow *window) {
 /**
  * @brief Reads from standard input and triggers plot updates.
  *
- * This class uses a QSocketNotifier to monitor stdin and calls the global
- * readdata() function when data is available.
+ * Windows stdin is a pipe or a file, not a Winsock socket. Check for pipe
+ * input from the event loop before handing it to the binary stream reader.
  */
 class StdinReader : public QObject {
   Q_OBJECT
 public:
   StdinReader(int fd, QObject *parent = nullptr) : QObject(parent) {
+#ifdef _WIN32
+    input = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    notifier = new QTimer(this);
+    notifier->setInterval(20);
+    connect(notifier, &QTimer::timeout, this, [this]() {
+      DWORD available;
+      if (!readdataBufferHasData() && GetFileType(input) == FILE_TYPE_PIPE &&
+          PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr) && !available)
+        return;
+      handleActivated(0);
+    });
+    notifier->start();
+#else
     notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
     connect(notifier, &QSocketNotifier::activated, this, &StdinReader::handleActivated);
+#endif
   }
-  void setEnabled(bool enable) { notifier->setEnabled(enable); }
+  void setEnabled(bool enable) {
+#ifdef _WIN32
+    if (enable)
+      notifier->start();
+    else
+      notifier->stop();
+#else
+    notifier->setEnabled(enable);
+#endif
+  }
 public slots:
   void handleActivated(int) {
-    notifier->setEnabled(false);
+    setEnabled(false);
     if (readdata() == 1) {
       if (ifp && ifp != stdin) {
         fclose(ifp);
         ifp = NULL;
       }
+      if (!cur)
+        return;
       QString wtitle = QString("MPL Outboard Driver (Plot %1 of %2)").arg(cur->nplot).arg(nplots);
       mainWindowPointer->setWindowTitle(wtitle);
     } else if (domovie) {
@@ -1762,17 +1807,24 @@ public slots:
       mainWindowPointer->setWindowTitle(wtitle);
       while (QTime::currentTime() < dieTime)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-      notifier->setEnabled(true);
+      setEnabled(true);
     } else if (keep > 0) {
       QString wtitle = QString("MPL Outboard Driver (Plot %1 of %2)").arg(cur->nplot).arg(nplots);
       mainWindowPointer->setWindowTitle(wtitle);
-      notifier->setEnabled(true);
+      setEnabled(true);
     }
+#ifndef _WIN32
     if (notifier->isEnabled() && readdataBufferHasData())
       QTimer::singleShot(0, this, [this]() { handleActivated(0); });
+#endif
   }
 private:
+#ifdef _WIN32
+  HANDLE input;
+  QTimer *notifier;
+#else
   QSocketNotifier *notifier;
+#endif
 };
 
 static void startReader(int fd) {
@@ -1794,7 +1846,11 @@ static void startReader(int fd) {
   if (fd == 0)
     ifp = stdin;
   else
+#ifdef _WIN32
+    ifp = _fdopen(fd, "rb");
+#else
     ifp = fdopen(fd, "rb");
+#endif
   resetReaddataBuffer();
   stdinReader = new StdinReader(fd);
 }
@@ -3181,6 +3237,9 @@ int main(int argc, char *argv[]) {
     QLocalSocket sock;
     sock.connectToServer(shareName);
     if (sock.waitForConnected(100)) {
+#ifdef _WIN32
+      _setmode(_fileno(stdin), _O_BINARY);
+#endif
       char buffer[4096];
       size_t n;
       while ((n = fread(buffer, 1, sizeof(buffer), stdin)) > 0) {
@@ -3202,7 +3261,24 @@ int main(int argc, char *argv[]) {
       }
       QObject::connect(server, &QLocalServer::newConnection, [&]() {
         QLocalSocket *socket = server->nextPendingConnection();
+#ifdef _WIN32
+        // Qt owns the Windows named pipe. Its HANDLE is not a CRT descriptor.
+        auto *stream = new QTemporaryFile(socket);
+        if (!stream->open()) {
+          socket->deleteLater();
+          return;
+        }
+        QObject::connect(socket, &QLocalSocket::readyRead, stream, [socket, stream]() {
+          stream->write(socket->readAll());
+        });
+        QObject::connect(socket, &QLocalSocket::disconnected, stream, [&, socket, stream]() {
+          socket->deleteLater();
+          if (!stream->seek(0))
+            return;
+          int fd = _dup(stream->handle());
+#else
         int fd = dup(socket->socketDescriptor());
+#endif
         if (fd == -1) {
           perror("dup");
           socket->deleteLater();
@@ -3221,7 +3297,11 @@ int main(int argc, char *argv[]) {
           mainWindow.setWindowTitle(wtitle);
         }
         makeWindowVisible(&mainWindow);
+#ifdef _WIN32
+        });
+#else
         QObject::connect(socket, &QLocalSocket::disconnected, socket, &QLocalSocket::deleteLater);
+#endif
       });
     }
   }

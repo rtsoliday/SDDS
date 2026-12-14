@@ -184,7 +184,7 @@ long readdata() {
         return 1;
       }
       bufptr += valueBytes;
-      curwrite->nc += valueBytes;
+      curwrite->nc = static_cast<int>(required);
     }
   }
 

@@ -22,7 +22,7 @@ Qt 6 builds enable C++17. Changing Qt installations rebuilds the editor's
 objects and generated header automatically.
 
 On Windows, use the MSVC environment initialized by `build-windows.bat`.
-The default kit is `C:/Qt/6.12.0/msvc2022_64`. To build the editor with a
+The default kit is `C:/Qt/6.12.1/msvc2022_64`. To build the editor with a
 different Qt 5 or Qt 6 MSVC kit, pass its root directory:
 
 ```sh
@@ -204,7 +204,7 @@ stream, starts the viewer directly, and keeps the snapshot until the viewer or
 editor closes. Zoom and replot pass arguments through JSON and QProcess,
 preserving names and paths without shell interpretation. If `mpl_qt` is
 unavailable or an older viewer rejects the command-file option, `sddsplot` uses
-its default device, typically the Motif viewer on Windows. When `SDDS_DEVICE`
+its default device, normally Qt. When `SDDS_DEVICE`
 or `MPL_DEVICE` is set, `sddsplot` handles device selection directly. In those
 cases the editor keeps the snapshot until it closes. Helper failures appear in
 Messages.

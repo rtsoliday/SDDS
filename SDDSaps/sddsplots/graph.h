@@ -51,6 +51,10 @@ void get_wspace(double *wp_min, double *wp_max, double *wq_min, double *wq_max);
 
 int change_term(char *name, int length);
 
+#if defined(_WIN32)
+FILE *open3DPlotFile(char *reference, size_t capacity);
+void launch3DViewer(const char *arguments);
+#endif
 char *gs_device_arguments(char *devarg, long get);
 void setDeviceArgv(char **argv, long argc);
 char **getDeviceArgv(long *argc);

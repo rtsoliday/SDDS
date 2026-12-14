@@ -43,7 +43,7 @@ endif
 
 PLOT_DRIVER = SDDSaps/sddsplots/qtDriver
 ifeq ($(OS), Windows)
-  PLOT_DRIVER = SDDSaps/sddsplots/winMotifDriver
+  PLOT_DRIVER += SDDSaps/sddsplots/winMotifDriver
 endif
 
 SDDSPP_DIR = SDDSlib++
@@ -74,8 +74,6 @@ DIRS += gd
 DIRS += tiff
 DIRS += SDDSaps
 DIRS += SDDSaps/sddsplots
-#DIRS += SDDSaps/sddsplots/winMotifDriver
-#DIRS += SDDSaps/sddsplots/motifDriver
 DIRS += $(PLOT_DRIVER)
 DIRS += SDDSaps/sddscontours
 DIRS += SDDSaps/pseudoInverse

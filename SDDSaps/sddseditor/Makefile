@@ -1,5 +1,7 @@
 DD = ../
 QT_MODULES := Core Gui Widgets PrintSupport
+# Match the Windows plotter kit when building this directory directly.
+QT_DIR ?= C:/Qt/6.12.1/msvc2022_64
 ifneq ($(origin QT_MAJOR),undefined)
 QT_VERSION ?= $(QT_MAJOR)
 endif
@@ -26,6 +28,7 @@ endif
 PROD :=
 else
 QT_REQUIRED := 1
+include ../qt-msvc.mk
 CPPFLAGS += -I../../include -I$(OBJ_DIR) $(QT_CFLAGS) $(H5_API_FLAG)
 override CXXFLAGS += $(if $(filter Windows,$(OS)),/Zc:__cplusplus /permissive- /utf-8 -DNOMINMAX)
 LDFLAGS += $(QT_LIBS)

@@ -30,7 +30,6 @@ int QT_optarg[QT_nopts] = {
   1, 1, 1, 1, 1, 1,
   1, 1, 1, 1};
 
-char QT_name[1024] = "mpl_qt -name mpl ";
 char QT_command[1024] = "";
 char QT_geom[100] = " ";
 
@@ -166,149 +165,8 @@ void parseCommandlineToQT(int argc, char **argv) {
 }
 
 int QT_init(void) {
-  char *QT_name_long = NULL;
-  int length = 0;
-  char *devarg;
-#if defined(_WIN32)
-  char *buffer = NULL;
-  HKEY key, sub_key;
-  long size = 0;
-#endif
-  if (!QT_pipe) {
-#if defined(_WIN32)
-    if (RegOpenKey(HKEY_LOCAL_MACHINE, "SOFTWARE", &key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegOpenKey(key, "Microsoft", &sub_key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    key = sub_key;
-    if (RegOpenKey(key, "Windows", &sub_key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    key = sub_key;
-    if (RegOpenKey(key, "CurrentVersion", &sub_key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    key = sub_key;
-    if (RegOpenKey(key, "App Paths", &sub_key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    key = sub_key;
-    if (RegOpenKey(key, "mpl_qt.exe", &sub_key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    key = sub_key;
-
-    if (RegQueryValue(key, NULL, NULL, &size) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-
-    buffer = malloc(size * sizeof(char));
-
-    if (RegQueryValue(key, NULL, buffer, &size) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-    if (RegCloseKey(key) != ERROR_SUCCESS) {
-      fprintf(stderr, "error: reading registry\n");
-      exit(1);
-    }
-
-    strcpy_ss(QT_name, "\"\"");
-    strcat(QT_name, buffer);
-    strcat(QT_name, "\" ");
-
-#else
-    strcpy_ss(QT_name, "mpl_qt ");
-#endif
-    strcat(QT_name, QT_command);
-    if ((devarg = gs_device_arguments(NULL, 1))) {
-      strcat(QT_name, " ");
-      strcat(QT_name, devarg);
-    }
-    if (sddsplotCommandline) {
-      strcat(QT_name, " -command ");
-      length = strlen(QT_name) + strlen(sddsplotCommandline);
-#if defined(_WIN32)
-      if (length >= 32767) {
-        fprintf(stderr, "error: Graphical driver command line is %d bytes, exceeding the 32KB Windows argument limit.\n", length);
-        fprintf(stderr, "       Please reduce the number of plotted files/columns.\n");
-        exit(1);
-      }
-#else
-      if (length >= 131072) {
-        fprintf(stderr, "error: Graphical driver command line is %d bytes, exceeding the 128KB POSIX single-argument limit (MAX_ARG_STRLEN).\n", length);
-        fprintf(stderr, "       Please reduce the number of plotted files/columns.\n");
-        exit(1);
-      }
-#endif
-      if (length >= 1024) {
-        QT_name_long = tmalloc(sizeof(char) * (length + 1));
-        strcat(QT_name_long, QT_name);
-        strcat(QT_name_long, sddsplotCommandline);
-      } else {
-        strcat(QT_name, sddsplotCommandline);
-      }
-    }
-    if (outfile == stdout) {
-#if defined(_WIN32)
-      strcat(QT_name, "\"");
-#endif
-
-#if defined(linux) || defined(__APPLE__)
-      if (QT_name_long)
-        QT_pipe = popen(QT_name_long, "w");
-      else
-        QT_pipe = popen(QT_name, "w");
-#else
-      if (QT_name_long)
-        QT_pipe = popen(QT_name_long, "wb");
-      else
-        QT_pipe = popen(QT_name, "wb");
-#endif
-    } else {
-#if defined(_WIN32)
-      if (_setmode(_fileno(outfile), _O_BINARY) == -1) {
-        fprintf(stderr, "error: unable to create binary file\n");
-        exit(1);
-      }
-#endif
-      QT_pipe = outfile;
-    }
-  }
-#if defined(_WIN32)
-  if (buffer)
-    free(buffer);
-#endif
-  free(QT_name_long);
+  if (!QT_pipe)
+    QT_pipe = openPlotViewer("mpl_qt", QT_command, sddsplotCommandline);
   return 0;
 }
 

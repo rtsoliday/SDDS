@@ -227,10 +227,8 @@ static int handle3DScatter(int argc, char **argv, const TICK_SETTINGS *tickSetti
   free(yUnits);
   free(zUnits);
 #if defined(_WIN32)
-  char tmpName[L_tmpnam];
-  if (!tmpnam(tmpName))
-    SDDS_Bomb("unable to create temporary file for 3D plot");
-  FILE *fp = fopen(tmpName, "w");
+  char tmpName[32];
+  FILE *fp = open3DPlotFile(tmpName, sizeof(tmpName));
   if (!fp)
     SDDS_Bomb("unable to open temporary file for 3D plot");
 #else
@@ -247,14 +245,18 @@ static int handle3DScatter(int argc, char **argv, const TICK_SETTINGS *tickSetti
     else
       fprintf(fp, "%g %g %g\n", xData[j], yData[j], zData[j]);
   }
+#if defined(_WIN32)
+  rewind(fp);
+#else
   fclose(fp);
+#endif
   free(xData);
   free(yData);
   free(zData);
   free(iData);
   SDDS_Terminate(&SDDSin);
   char command[4096];
-  snprintf(command, sizeof(command), "mpl_qt -3d=scatter %s", tmpName);
+  snprintf(command, sizeof(command), "-3d=scatter %s", tmpName);
   int hasXLabel = 0, hasYLabel = 0, hasZLabel = 0;
   int hasTicksettingsArg = 0;
   for (i = 1; i < argc; i++) {
@@ -362,18 +364,17 @@ static int handle3DScatter(int argc, char **argv, const TICK_SETTINGS *tickSetti
         command[sizeof(command) - 1] = '\0';
     }
   }
-  char wrapper[8192];
 #if defined(_WIN32)
-  snprintf(wrapper, sizeof(wrapper),
-           "start /B cmd /c \"%s && del \\\"%s\\\"\"",
-           command, tmpName);
+  launch3DViewer(command);
+  fclose(fp);
 #else
+  char wrapper[8192];
   snprintf(wrapper, sizeof(wrapper),
-           "(%s; rm %s) &",
+           "(mpl_qt %s; rm %s) &",
            command, tmpName);
-#endif
   int sysret = system(wrapper);
   (void)sysret;
+#endif
   free(copy);
   return 1;
 }

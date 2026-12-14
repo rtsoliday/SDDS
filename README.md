@@ -47,7 +47,19 @@ sudo port install zlib zstd xz hdf5 libaec gsl libpng gd2 lerc libdeflate tiff q
   (both the runtime and the SDK) if MPI support is needed. MPI is enabled only
   when the SDK's `Include/mpi.h` and `Lib/x64/msmpi.lib` are found, via
   `MSMPI_INC`/`MSMPI_LIB64` or the standard SDK locations.
-- Install Qt 6.12.0 LTS for MSVC 2022 in `C:\Qt\6.12.0\msvc2022_64`.
+- Install Qt for MSVC 2022 x64 with Widgets, Network, Print Support and
+  **Qt Data Visualization**. The Windows build defaults to
+  `C:\Qt\6.12.1\msvc2022_64`. Set `QT_DIR` to use another complete kit.
+  Build the editor and plotter with the same kit and use its runtime DLLs
+  and plugins when packaging them.
+  With MSVC 14.31 and Qt 6.12.1, the build uses Cygwin `sed` to restore
+  a workaround for compiler error C1001 in a private copy of
+  `qhashfunctions.h` under each build directory. The Qt installation stays
+  unchanged.
+- `sddsplot` and `sddscontour` use `mpl_qt.exe` by default. Windows also
+  builds `mpl_motif.exe` for `-device=motif`. Keep both viewers beside the
+  programs. For development, put `%QT_DIR%\bin` on PATH when running the
+  Qt tools outside the build launcher.
 - Install and build GNU Scientific Library:
 
 ```bash

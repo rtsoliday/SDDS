@@ -769,6 +769,130 @@ int do_arrow(int sx, int sy, int ex, int ey)
 #include "unixplot.trm"
 #endif /* UNIXPLOT */
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+
+/* Prefer the viewer from this build, even when an older MSI is installed. */
+static void findPlotViewer(const char *name, char *path, DWORD capacity) {
+  char key[256], *leaf;
+  DWORD size = GetModuleFileNameA(NULL, path, capacity);
+  if (size && size < capacity && (leaf = strrchr(path, '\\')) &&
+      (leaf - path) + 1 + strlen(name) < capacity) {
+    strcpy(leaf + 1, name);
+    if (_access(path, 0) == 0)
+      return;
+  }
+  snprintf(key, sizeof(key), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s", name);
+  size = capacity;
+  if (RegGetValueA(HKEY_LOCAL_MACHINE, key, NULL, RRF_RT_REG_SZ, NULL, path, &size) != ERROR_SUCCESS ||
+      _access(path, 0) != 0) {
+    fprintf(stderr, "Unable to find %s beside the plotting program or in Windows App Paths.\n", name);
+    exit(1);
+  }
+}
+
+/* Start the actual viewer, without cmd.exe or a dependency on PATH. */
+static void launchPlotViewer(const char *name, const char *arguments, HANDLE input) {
+  STARTUPINFOA startup = {sizeof(startup)};
+  PROCESS_INFORMATION process;
+  char path[MAX_PATH], *line;
+  size_t length;
+
+  findPlotViewer(name, path, sizeof(path));
+  length = strlen(path) + strlen(arguments) + 4;
+  line = tmalloc(length);
+  snprintf(line, length, "\"%s\" %s", path, arguments);
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = input;
+  startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  if (!CreateProcessA(path, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process)) {
+    fprintf(stderr, "Unable to start %s (Windows error %lu).\n", path, GetLastError());
+    exit(1);
+  }
+  free(line);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+}
+
+/* The viewer inherits each temporary data file. Windows removes it when
+ * both programs close it, even if a plot fails or the viewer is closed. */
+FILE *open3DPlotFile(char *reference, size_t capacity) {
+  char directory[MAX_PATH], path[MAX_PATH];
+  DWORD length = GetTempPathA(sizeof(directory), directory);
+  FILE *stream;
+  if (!length || length >= sizeof(directory) || !GetTempFileNameA(directory, "mpl", 0, path))
+    return NULL;
+  stream = fopen(path, "w+bD");
+  if (!stream) {
+    DeleteFileA(path);
+    return NULL;
+  }
+  HANDLE file = (HANDLE)_get_osfhandle(_fileno(stream));
+  if (!SetHandleInformation(file, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+    fclose(stream);
+    return NULL;
+  }
+  snprintf(reference, capacity, ":mpl:%llu", (unsigned long long)(uintptr_t)file);
+  return stream;
+}
+
+void launch3DViewer(const char *arguments) {
+  launchPlotViewer("mpl_qt.exe", arguments, GetStdHandle(STD_INPUT_HANDLE));
+}
+#endif
+
+static FILE *openPlotViewer(const char *name, const char *options, const char *command) {
+  char *args, *line;
+  FILE *stream;
+  size_t length;
+  if (outfile != stdout) {
+#if defined(_WIN32)
+    if (_setmode(_fileno(outfile), _O_BINARY) == -1) {
+      perror("Unable to set binary plot output");
+      exit(1);
+    }
+#endif
+    return outfile;
+  }
+  args = gs_device_arguments(NULL, 1);
+  length = strlen(name) + strlen(options) + (args ? strlen(args) : 0) + (command ? strlen(command) : 0) + 13;
+  line = tmalloc(length);
+#if defined(_WIN32)
+  SECURITY_ATTRIBUTES security = {sizeof(security), NULL, TRUE};
+  HANDLE reader, writer;
+  int fd;
+  snprintf(line, length, "%s %s%s%s", options, args ? args : "", command ? " -command " : "", command ? command : "");
+  if (!CreatePipe(&reader, &writer, &security, 0) ||
+      !SetHandleInformation(writer, HANDLE_FLAG_INHERIT, 0)) {
+    fprintf(stderr, "Unable to open pipe to %s (Windows error %lu).\n", name, GetLastError());
+    exit(1);
+  }
+  char executable[32];
+  snprintf(executable, sizeof(executable), "%s.exe", name);
+  launchPlotViewer(executable, line, reader);
+  CloseHandle(reader);
+  fd = _open_osfhandle((intptr_t)writer, _O_BINARY | _O_WRONLY);
+  stream = fd == -1 ? NULL : _fdopen(fd, "wb");
+#else
+  if (length >= 131072) {
+    fprintf(stderr, "error: Graphical driver command line exceeds the 128KB POSIX single-argument limit.\n");
+    exit(1);
+  }
+  snprintf(line, length, "%s %s %s%s%s", name, options, args ? args : "", command ? " -command " : "", command ? command : "");
+  stream = popen(line, "w");
+#endif
+  free(line);
+  free(args);
+  if (!stream) {
+    perror("Unable to open plot output stream");
+    exit(1);
+  }
+  return stream;
+}
+
+
 #ifdef X11
 #include "x11.trm"
 #endif /* X11 */

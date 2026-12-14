@@ -90,10 +90,13 @@ if ($env:SDDS_MAKE_EXE) {
 }
 $makeBin = Split-Path -Parent $make
 
-$qtRoot = if ($env:QT_DIR) { $env:QT_DIR } else { "C:\Qt\6.12.0\msvc2022_64" }
+$qtRoot = if ($env:QT_DIR) { $env:QT_DIR } else { "C:\Qt\6.12.1\msvc2022_64" }
 $qtRoot = Require-Directory $qtRoot "Qt for MSVC 2022"
 $qtBin = Require-Directory (Join-Path $qtRoot "bin") "Qt bin directory"
 $null = Require-File (Join-Path $qtBin "moc.exe") "Qt moc.exe"
+if ($Target -ne "clean") {
+  $null = Require-File (Join-Path $qtRoot "lib\Qt6DataVisualization.lib") "Qt Data Visualization for mpl_qt (set QT_DIR to a complete MSVC x64 kit)"
+}
 
 $gslRoot = Require-Directory (Join-Path $repositoryRoot "..\gsl") "Sibling GSL source tree"
 $hdf5Root = Require-Directory (Join-Path $repositoryRoot "..\hdf5\HDF5-1.14.6-win64") "HDF5 1.14.6 Windows distribution"

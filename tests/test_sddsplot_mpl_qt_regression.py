@@ -110,7 +110,8 @@ requires_plot_tools = pytest.mark.skipif(
 def test_mpl_qt_rejects_invalid_command_file(tmp_path, contents, diagnostic):
   command_file = tmp_path / "plot command.json"
   command_file.write_text(contents)
-  env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+  env = os.environ.copy()
+  env.setdefault("QT_QPA_PLATFORM", "offscreen")
   result = subprocess.run(
     [str(TOOLCHAINS[0].mpl_qt), "-commandFile", str(command_file)],
     stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=15,
@@ -200,6 +201,41 @@ def _run_mpl_qt(toolchain, stream, extra_args=(), timeout=30):
   assert "Unknown mpl_qt command" not in diagnostics
   assert "Unexpected end of mpl_qt input" not in diagnostics
   return completed
+
+
+@pytest.mark.skipif(not IS_WINDOWS or not TOOLCHAINS[0].sddsplot.exists(),
+                    reason="requires a Windows sddsplot build")
+def test_windows_default_and_legacy_viewers(tmp_path):
+  """Check the default device with data for which the two streams differ."""
+  tools = TOOLCHAINS[0]
+  assert tools.mpl_qt.is_file()
+  assert tools.executable("mpl_motif").is_file()
+  data = tmp_path / "repeated points.sdds"
+  data.write_text(
+    "SDDS1\n&column name=x,type=double &end\n&column name=y,type=double &end\n"
+    "&data mode=ascii &end\n6\n0 0\n1 1\n1 1\n1 1\n1 1\n2 2\n"
+  )
+  env = os.environ.copy()
+  env.pop("SDDS_DEVICE", None)
+  env.pop("MPL_DEVICE", None)
+
+  def render(*options):
+    output = tmp_path / "plot.mpl"
+    _run([str(tools.sddsplot), str(data), "-columnNames=x,y", "-graphic=line",
+          *options, f"-output={output}"], env=env, timeout=15)
+    return output.read_bytes()
+
+  # Qt suppresses repeated vectors. A simple two-point line looks identical.
+  qt = render("-device=qt")
+  motif = render("-device=motif")
+  assert qt and motif and qt != motif
+  assert render() == qt
+  env["MPL_DEVICE"] = "motif"
+  assert render() == motif
+  env["SDDS_DEVICE"] = "qt"
+  assert render() == qt
+  assert render("-device=motif") == motif
+  _run_mpl_qt(tools, qt)
 
 
 def _compile_zoom_probe(toolchain, output):

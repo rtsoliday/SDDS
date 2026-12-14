@@ -44,7 +44,7 @@ ifeq ($(OS), Darwin)
 endif
 
 ifeq ($(OS), Windows)
-  CFLAGS += -I../../png -I../../gd -I../../lzma -I../../zlib -DMOTIF_DEVICE=1 -wd4018 -wd4244 -wd4267 -wd4305
+  CFLAGS += -I../../png -I../../gd -I../../lzma -I../../zlib -wd4018 -wd4244 -wd4267 -wd4305
   PROD_LIBS = mdbplt.lib gd.lib png.lib mdbcommon.lib SDDS1.lib rpnlib.lib $(GSL_LINK_LIBS) mdbmth.lib mdblib.lib lzma.lib z.lib
   PROD_SYS_LIBS = advapi32.lib
   NO_DLL = 1
@@ -52,6 +52,8 @@ endif
 CUSTOM_LINK_PRODUCTS += sddsplot
 
 include ../../Makefile.build
+
+$(OBJ_DIR)/term.$(OBJEXT): qt.trm x11.trm
 
 # Special compilation rule for sddsplot.c to work around -O3 optimization bug
 ifeq ($(OS), Linux)

@@ -100,7 +100,11 @@ static char *option[OPTIONS] = {
 static long threeD = 0;
 static long threeDMode = 0; /* 0=surface,1=bar,2=scatter */
 static char *threeDCommand = NULL;
+#if defined(_WIN32)
+static FILE **threeDFiles = NULL;
+#else
 static char **threeDFiles = NULL;
+#endif
 static long threeDFileCount = 0;
 
 char *USAGE = "sddscontour [-pipe] [<SDDSfilename>]\n\
@@ -4091,12 +4095,8 @@ void plot3DSurface(double **data, long nx, long ny, double xmin, double xmax,
                    double hue1, long gray, short xlog,
                    unsigned long long tsetFlags) {
 #if defined(_WIN32)
-  char tmpName[L_tmpnam];
-  if (!tmpnam(tmpName)) {
-    fprintf(stderr, "unable to create temporary file for 3D plot\n");
-    return;
-  }
-  FILE *fp = fopen(tmpName, "w");
+  char tmpName[32];
+  FILE *fp = open3DPlotFile(tmpName, sizeof(tmpName));
   if (!fp) {
     fprintf(stderr, "unable to open temporary file for 3D plot\n");
     return;
@@ -4116,7 +4116,11 @@ void plot3DSurface(double **data, long nx, long ny, double xmin, double xmax,
       fprintf(fp, "%g ", data[i][j]);
     fprintf(fp, "\n");
   }
+#if defined(_WIN32)
+  rewind(fp);
+#else
   fclose(fp);
+#endif
   char buffer[2048];
   const char *modeString = threeDMode == 1 ? "=bar" : (threeDMode == 2 ? "=scatter" : "");
 #if defined(_WIN32)
@@ -4178,8 +4182,12 @@ void plot3DSurface(double **data, long nx, long ny, double xmin, double xmax,
   threeDCommand = trealloc(threeDCommand, strlen(threeDCommand) + strlen(buffer) + 1);
   strcat(threeDCommand, buffer);
   threeDFiles = SDDS_Realloc(threeDFiles, sizeof(*threeDFiles) * (threeDFileCount + 1));
+#if defined(_WIN32)
+  threeDFiles[threeDFileCount] = fp;
+#else
   threeDFiles[threeDFileCount] = tmalloc(strlen(tmpName) + 1);
   strcpy(threeDFiles[threeDFileCount], tmpName);
+#endif
   threeDFileCount++;
 }
 
@@ -4187,18 +4195,9 @@ void run3DPlots(void) {
   if (!threeDCommand)
     return;
 #if defined(_WIN32)
-  long len = strlen("start /B cmd /c \"mpl_qt") + strlen(threeDCommand) + 10;
+  launch3DViewer(threeDCommand);
   for (long i = 0; i < threeDFileCount; i++)
-    len += strlen(threeDFiles[i]) + 10;
-  char *command = tmalloc(len);
-  strcpy(command, "start /B cmd /c \"mpl_qt");
-  strcat(command, threeDCommand);
-  for (long i = 0; i < threeDFileCount; i++) {
-    strcat(command, " && del \"");
-    strcat(command, threeDFiles[i]);
-    strcat(command, "\"");
-  }
-  strcat(command, "\"");
+    fclose(threeDFiles[i]);
 #else
   long len = strlen("(mpl_qt") + strlen(threeDCommand) + 10;
   for (long i = 0; i < threeDFileCount; i++)
@@ -4211,12 +4210,12 @@ void run3DPlots(void) {
     strcat(command, threeDFiles[i]);
   }
   strcat(command, ") &");
-#endif
   int sysret = system(command);
   (void)sysret;
   free(command);
   for (long i = 0; i < threeDFileCount; i++)
     free(threeDFiles[i]);
+#endif
   free(threeDFiles);
   threeDFiles = NULL;
   threeDFileCount = 0;

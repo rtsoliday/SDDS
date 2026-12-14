@@ -512,7 +512,9 @@ def iter_named_candidates(obj, depth=0, max_depth=3, seen=None):
       yield from iter_named_candidates(value, depth + 1, max_depth, seen)
 
 
-def object_matches_username(obj, username):
+)PY"
+    // Keep each raw string below MSVC's per-literal limit.
+    R"PY(def object_matches_username(obj, username):
   target = normalize_username(username)
   if not target:
     return False
