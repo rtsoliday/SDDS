@@ -1,0 +1,24 @@
+\begin{sddsprog}{TFS2sdds}
+  \item \textbf{description:} Converts a MAD Twiss File Standard (TFS) table to ASCII SDDS.
+    Header records beginning with \verb|@| become SDDS parameters. The
+    \verb|*| record gives the column names and the \verb|$| record gives
+    their formats.
+  \item \textbf{examples:}
+    Convert a Twiss table to a file, or send the converted table directly to
+    \progref{sddsquery} to inspect its layout.
+    \begin{verbatim}
+    TFS2sdds twiss.tfs twiss.sdds
+    TFS2sdds twiss.tfs -pipe=output | sddsquery -pipe=input
+    \end{verbatim}
+  \item \textbf{synopsis:}
+    \begin{verbatim}
+    TFS2sdds [inputfile] [outputfile] [-pipe[=input][,output]]
+    \end{verbatim}
+  \item \textbf{switches:}
+    \begin{itemize}
+      \item \verb|-pipe=input| reads TFS data from standard input.
+      \item \verb|-pipe=output| writes SDDS data to standard output.
+      \item \verb|-pipe| uses both streams. Omit the filename for each stream used.
+    \end{itemize}
+  \item \textbf{author:} M. Borland, C. Saunders, R. Soliday, ANL/APS.
+\end{sddsprog}

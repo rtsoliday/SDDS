@@ -1,0 +1,26 @@
+\begin{sddsprog}{citi2sdds}
+  \item \textbf{description:} Converts a Hewlett-Packard CITI waveform file to binary SDDS.
+    The converter expects CITI version \verb|A.01.00|. It writes the independent
+    variable as a column and splits each complex measurement into two columns
+    with the suffixes \verb|Real| and \verb|Imag|.
+  \item \textbf{examples:}
+    Convert a frequency sweep and store the data in column-major order.
+    \begin{verbatim}
+    citi2sdds sweep.citi sweep.sdds -majorOrder=column
+    \end{verbatim}
+  \item \textbf{synopsis:}
+    \begin{verbatim}
+    citi2sdds inputfile outputfile [-description=text,contents]
+        [-mpllabels=title,topline] [-majorOrder=row|column]
+    \end{verbatim}
+  \item \textbf{switches:}
+    \begin{itemize}
+      \item \verb|-description=text,contents| sets the SDDS description and contents fields.
+      \item \verb|-mpllabels=title,topline| sets the string parameters
+        \verb|mplTitle| and \verb|mplTopline|.
+      \item \verb|-majorOrder=row| or \verb|-majorOrder=column| selects the storage
+        order. The default is row-major.
+    \end{itemize}
+  \item \textbf{files:} Both the input and output filenames are required.
+  \item \textbf{author:} M. Borland, C. Saunders, R. Soliday, H. Shang, ANL/APS.
+\end{sddsprog}

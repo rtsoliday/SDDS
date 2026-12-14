@@ -27,6 +27,9 @@ SDDStoolkit.pdf: SDDStoolkit.ps
 html:
 	mkdir -p SDDStoolkit
 	htlatex SDDStoolkit "html,3" "" "-dSDDStoolkit/"
+	# TeX4ht uses section filenames as nonexistent anchors on the contents page.
+	sed -i 's|href="SDDStoolkit\.html#SDDStoolkit[a-z]*[0-9][0-9]*\.html"|href="SDDStoolkit.html"|g' SDDStoolkit/*.html
+	cp charSet.png SDDStoolkit/
 	$(MAKE) install-character-charts
 	rm -f *.html *.css *.4ct *.tmp *.dvi *.idv *.4tc *.lg *.xref *.log *.aux
 
