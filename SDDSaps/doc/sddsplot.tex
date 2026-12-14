@@ -195,9 +195,11 @@ local switches.
   \begin{itemize}
   \item {\tt -listDevices}---Lists the names of available graphics devices to the standard error output.
   \item {\tt -device={\em deviceName}[,{\em deviceArguments}]}---Specifies the name of the graphics
-        device, plus optional device-specific arguments.  The default device is ``motif'', unless the
-        {\tt SDDS\_DEVICE} environment variable if defined, in which case the default device is the one
-        named.
+        device, plus optional device-specific arguments.  An explicit \verb|-device| takes precedence.
+        Otherwise, \verb|sddsplot| checks \verb|SDDS_DEVICE| and then \verb|MPL_DEVICE|.
+        If neither is set, the SDDS 6.0.0 Windows installer uses Qt
+        (\verb|mpl_qt.exe|). Use \verb|-device=motif| to select the bundled
+        Motif viewer (\verb|mpl_motif.exe|). Custom builds can have a different default.
         Some commonly-used devices that have device-specific arguments are:
         \begin{itemize} 
         \item {\tt motif} --- The device arguments are a single string of space-separated entries of the
@@ -932,7 +934,8 @@ tall while maintaining width, while \verb|$f| makes characters half as tall whil
 
   \item \textbf{environment variables:}
         \begin{itemize}
-        \item {\tt SDDS\_DEVICE} --- Gives the name of the device type to use as the default.
+        \item {\tt SDDS\_DEVICE} --- Selects the device when \verb|-device| is omitted.
+        \item {\tt MPL\_DEVICE} --- Used when \verb|-device| is omitted and \verb|SDDS_DEVICE| is unset.
         \end{itemize}
   \item \textbf{see also:}
     \begin{itemize}

@@ -340,8 +340,11 @@ Use \verb|-v1v2preferred| to force the first method to be used when both paramet
 }\end{flushleft}
         \begin{itemize}
         \item \verb|pipe| --- Reads from the standard input and/or writes to the standard output.
-        \item \verb|device| --- Specifies the device name and optional device-specific arguments. Qt device
-        arguments include \verb|-dashes <0|1>|, \verb|-linetype <filename>|, \verb|-movie 1| [\verb|-interval <sec>|],
+        \item \verb|device| --- Specifies the device name and optional device-specific arguments.
+        On Windows, an explicit \verb|-device| takes precedence over \verb|MPL_DEVICE|.
+        If neither is set, \verb|sddscontour| uses Qt. Unlike \verb|sddsplot|,
+        it does not check \verb|SDDS_DEVICE|. Qt device
+        arguments include \verb!-dashes <0|1>!, \verb|-linetype <filename>|, \verb|-movie 1| [\verb|-interval <sec>|],
         \verb|-keep <number>|, \verb|-share <name>|, \verb|-timeoutHours <hours>|, and \verb|-spectrum|. png devices
         take rootname and template identifiers. {\tt rootname={\em string}} specifies a rootname
         for automatic filename generation; the resulting filenames are of the form {\em rootname}.DDD, where DDD
