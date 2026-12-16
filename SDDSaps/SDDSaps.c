@@ -3079,6 +3079,15 @@ PRINT_DEFINITION *process_new_print_definition(char **argument, long arguments) 
   return (defi);
 }
 
+/** @brief Like snprintf for one integer. The length in the format, such as %ld or %d, doesn't have to match the type. */
+static int print_integer_value(char *target, size_t size, const char *format, void *value, int32_t type) {
+  char buffer[SDDS_PRINT_BUFLEN];
+
+  if (!SDDS_SprintTypedValue(value, 0, type, format, buffer, SDDS_PRINT_NOQUOTES))
+    return -1;
+  return snprintf(target, size, "%s", buffer);
+}
+
 long print_parameter_value(SDDS_DATASET *SDDS_dataset, char *target, char **source, long sources, char *format) {
   char *print_pos, **ptr, *fptr1, *fptr2 = NULL, *fptr3, *cptr;
   long source_type, source_index, target_index, target_type;
@@ -3167,22 +3176,12 @@ long print_parameter_value(SDDS_DATASET *SDDS_dataset, char *target, char **sour
       printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(float *)ptr);
       break;
     case SDDS_LONG64:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(int64_t *)ptr);
-      break;
     case SDDS_ULONG64:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(uint64_t *)ptr);
-      break;
     case SDDS_LONG:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(int32_t *)ptr);
-      break;
     case SDDS_ULONG:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(uint32_t *)ptr);
-      break;
     case SDDS_SHORT:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(short *)ptr);
-      break;
     case SDDS_USHORT:
-      printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(unsigned short *)ptr);
+      printed = print_integer_value(print_pos, sizeof(s) - (print_pos - s), fptr1, ptr, source_type);
       break;
     case SDDS_CHARACTER:
       printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(char *)ptr);
@@ -3367,22 +3366,12 @@ long print_column_value(SDDS_DATASET *SDDS_dataset, char *target, char **source,
         printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(float *)ptr);
         break;
       case SDDS_LONG64:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(int64_t *)ptr);
-        break;
       case SDDS_ULONG64:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(uint64_t *)ptr);
-        break;
       case SDDS_LONG:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(int32_t *)ptr);
-        break;
       case SDDS_ULONG:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(uint32_t *)ptr);
-        break;
       case SDDS_SHORT:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(short *)ptr);
-        break;
       case SDDS_USHORT:
-        printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(unsigned short *)ptr);
+        printed = print_integer_value(print_pos, sizeof(s) - (print_pos - s), fptr1, ptr, sourceData[i].source_type);
         break;
       case SDDS_CHARACTER:
         printed = snprintf(print_pos, sizeof(s) - (print_pos - s), fptr1, *(char *)ptr);

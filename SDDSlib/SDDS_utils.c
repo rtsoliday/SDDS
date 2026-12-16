@@ -66,7 +66,7 @@ int lockf(int filedes, int function, off_t size);
  * @see SDDS_SetError
  */
 int32_t SDDS_PrintTypedValue(void *data, int64_t index, int32_t type, char *format, FILE *fp, uint32_t mode) {
-  char buffer[SDDS_PRINT_BUFLEN];
+  char buffer[SDDS_PRINT_BUFLEN], formatBuffer[SDDS_PRINT_BUFLEN];
 
   if (!data) {
     SDDS_SetError("Unable to print value--data pointer is NULL (SDDS_PrintTypedValue)");
@@ -76,6 +76,7 @@ int32_t SDDS_PrintTypedValue(void *data, int64_t index, int32_t type, char *form
     SDDS_SetError("Unable to print value--file pointer is NULL (SDDS_PrintTypedValue)");
     return (0);
   }
+  format = (char *)SDDS_AdjustIntegerFormat(format, type, formatBuffer, sizeof(formatBuffer));
   switch (type) {
   case SDDS_SHORT:
     fprintf(fp, format ? format : "%hd", *((short *)data + index));
@@ -252,6 +253,7 @@ static int32_t sprintUnscaledInteger(void *data, int64_t index, int32_t type, co
  */
 int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, const char *format, char *buffer, uint32_t mode, double factor) {
   int length;
+  char formatBuffer[SDDS_PRINT_BUFLEN];
 
   if (!data) {
     SDDS_SetError("Unable to print value--data pointer is NULL (SDDS_SprintTypedValueFactor)");
@@ -261,6 +263,7 @@ int32_t SDDS_SprintTypedValueFactor(void *data, int64_t index, int32_t type, con
     SDDS_SetError("Unable to print value--buffer pointer is NULL (SDDS_SprintTypedValueFactor)");
     return (0);
   }
+  format = SDDS_AdjustIntegerFormat(format, type, formatBuffer, sizeof(formatBuffer));
   /* Without scaling, print integers directly: converting through double rounds 64-bit values
    * and maps values above the double range of the target type (such as UINT64_MAX) to garbage. */
   if (factor == 1.0) {
@@ -904,6 +907,48 @@ void *SDDS_Recalloc(void *old_ptr, size_t old_size, size_t new_size) {
     memset((char *)new_ptr + old_size, 0, new_size - old_size);
   }
   return new_ptr;
+}
+
+/**
+ * @brief Gives the integer conversion of a printf format the length of the value that is printed.
+ *
+ * Header format strings such as `%ld` for `SDDS_LONG` and `%d` for `SDDS_LONG64` are accepted, and
+ * files with them are common. Used as they are, printf reads more or fewer bytes than the value has,
+ * and shows another number.
+ *
+ * @param[in]  format The printf format string, or `NULL`.
+ * @param[in]  type   The SDDS data type of the value.
+ * @param[out] buffer Space for a changed format.
+ * @param[in]  size   Size of `buffer` in bytes.
+ * @return Returns `buffer` if the length had to be changed. Otherwise, which includes other data types
+ *         and formats without an integer conversion, returns `format`.
+ */
+const char *SDDS_AdjustIntegerFormat(const char *format, int32_t type, char *buffer, size_t size) {
+  const char *start, *end, *length = "";
+  size_t lengthSize = 0;
+  int needed;
+
+  if (!format || !SDDS_INTEGER_TYPE(type))
+    return format;
+  for (start = format; (start = strchr(start, '%')) && start[1] == '%';)
+    start += 2;
+  if (!start)
+    return format;
+  start++;
+  start += strspn(start, "-+ #'.0123456789");
+  end = start + strspn(start, "hlLqjzt");
+  if (!*end || !strchr("diouxX", *end))
+    return format;
+  if (type == SDDS_LONG64 || type == SDDS_ULONG64) {
+    /* PRId64 is the length followed by the conversion. */
+    length = PRId64;
+    lengthSize = strlen(PRId64) - 1;
+  } else if ((type == SDDS_SHORT || type == SDDS_USHORT) && *start == 'h')
+    return format;
+  if ((size_t)(end - start) == lengthSize && !strncmp(start, length, lengthSize))
+    return format;
+  needed = snprintf(buffer, size, "%.*s%.*s%s", (int)(start - format), format, (int)lengthSize, length, end);
+  return needed < 0 || (size_t)needed >= size ? format : buffer;
 }
 
 /**

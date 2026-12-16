@@ -14,6 +14,8 @@
  * @author M. Borland, R. Soliday
  */
 
+#include <stdarg.h>
+
 #include "mdb.h"
 #include "mdb_thread.h"
 
@@ -354,6 +356,29 @@ long double getLongDoubleTimeInSecs() {
 }
 
 /**
+ * @brief Format a filename of any length.
+ * @param format printf format string.
+ * @return Newly allocated string. Exits if there is no memory for it.
+ */
+static char *formatFilename(const char *format, ...) {
+  va_list args;
+  char *filename = NULL;
+  int length;
+
+  va_start(args, format);
+  length = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  if (length < 0 || !(filename = malloc(sizeof(*filename) * ((size_t)length + 1)))) {
+    fprintf(stderr, "Error: memory allocation failure making generation filename\n");
+    exit(1);
+  }
+  va_start(args, format);
+  vsnprintf(filename, (size_t)length + 1, format, args);
+  va_end(args);
+  return filename;
+}
+
+/**
  * @brief Generate a new filename with an incremented index based on a root name and delimiter.
  * @param rootname Base name for the file.
  * @param digits Number of digits to use for the index.
@@ -362,7 +387,7 @@ long double getLongDoubleTimeInSecs() {
  * @return Newly allocated string containing the generated filename.
  */
 char *MakeGenerationFilename(char *rootname, long digits, char *delimiter, char *lastFile) {
-  char format[100], filename[1024], buffer[1100], *name, *ptr, *ptr1;
+  char *filename, *ptr, *ptr1;
   long index = 1;
   FILE *fp;
 
@@ -382,44 +407,31 @@ char *MakeGenerationFilename(char *rootname, long digits, char *delimiter, char 
       ptr += strlen(delimiter);
       while (*ptr == '0')
         ptr++;
-      if (sscanf(ptr, "%ld", &index) != 1) {
-        sprintf(buffer, "Error scanning name of last file: %s", lastFile);
-        fprintf(stderr, "Error: %s\n", buffer);
-        exit(1);
-      }
-    } else {
-      sprintf(buffer, "Error scanning name of last file: %s", lastFile);
-      fprintf(stderr, "Error: %s\n", buffer);
+    }
+    if (!ptr || sscanf(ptr, "%ld", &index) != 1) {
+      fprintf(stderr, "Error: Error scanning name of last file: %s\n", lastFile);
       exit(1);
     }
     if (!fexists(lastFile))
       index += 1; /* avoids reuse of the file even if it has been deleted */
   }
 
-  sprintf(format, "%%s%s%%0%ldld", delimiter, digits);
-
   do {
-    sprintf(filename, format, rootname, index);
+    filename = formatFilename("%s%s%0*ld", rootname, delimiter, (int)digits, index);
     index++;
     if (!(fp = fopen(filename, "r")))
-      break;
+      return filename;
 #if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
     if (lockf(fileno(fp), F_TEST, 0) == -1) {
       /* file exists and is locked */
       fclose(fp);
-      sprintf(buffer, "aborting--previous generation of %s (%s) is still active", rootname,
-              filename);
-      fprintf(stderr, "Warning: %s\n", buffer);
+      fprintf(stderr, "Warning: aborting--previous generation of %s (%s) is still active\n", rootname, filename);
       exit(0);
     }
 #endif
     fclose(fp);
+    free(filename);
   } while (1);
-  if (!(name = malloc(sizeof(*name) * (strlen(filename) + 1)))) {
-    fprintf(stderr, "Error: memory allocation failure making generation filename\n");
-    exit(1);
-  }
-  return strcpy(name, filename);
 }
 
 /**
@@ -429,8 +441,7 @@ char *MakeGenerationFilename(char *rootname, long digits, char *delimiter, char 
  */
 char *MakeSCRDailyTimeGenerationFilename(char *rootname) {
   char buffer[1024];
-  char filename[1024];
-  char *name;
+  char *filename;
   time_t now;
   struct tm *now1;
   struct tm nowData;
@@ -447,15 +458,11 @@ char *MakeSCRDailyTimeGenerationFilename(char *rootname) {
     if (!now1)
       return NULL;
     strftime(buffer, 1024, "%Y-%j-%m%d-%H%M%S", now1);
-    sprintf(filename, "%s%s", rootname, buffer);
-    fp = fopen(filename, "r");
-  } while (fp != NULL);
-
-  if (!(name = malloc(sizeof(*name) * (strlen(filename) + 1)))) {
-    fprintf(stderr, "Error: memory allocation failure making generation filename\n");
-    exit(1);
-  }
-  return strcpy(name, filename);
+    filename = formatFilename("%s%s", rootname, buffer);
+    if (!(fp = fopen(filename, "r")))
+      return filename;
+    free(filename);
+  } while (1);
 }
 
 /**
@@ -467,10 +474,7 @@ char *MakeSCRDailyTimeGenerationFilename(char *rootname) {
  * @return Newly allocated string containing the daily generated filename.
  */
 char *MakeDailyGenerationFilename(char *rootname, long digits, char *delimiter, long timetag) {
-#if !defined(vxWorks)
-  char buffer[1100];
-#endif
-  char format[100], filename[1024], *name, *hourNow, match_date[1024];
+  char *filename, *match_date, *separator = "-";
   long index = 1;
   FILE *fp;
   double dayDbl, jDayDbl, monthDbl, yearDbl, theTime;
@@ -478,6 +482,8 @@ char *MakeDailyGenerationFilename(char *rootname, long digits, char *delimiter, 
 
   if (digits < 0)
     digits = DEFAULT_GENERATIONS_DIGITS;
+  if (!rootname || strlen(rootname) == 0)
+    rootname = separator = "";
   theTime = getTimeInSecs();
   makeTimeBreakdown(theTime, NULL, &dayDbl, NULL, &jDayDbl, &monthDbl, &yearDbl, NULL);
   day = dayDbl;
@@ -486,71 +492,51 @@ char *MakeDailyGenerationFilename(char *rootname, long digits, char *delimiter, 
   year = yearDbl;
 
   if (timetag) {
-    hourNow = getHourMinuteSecond();
-    if (rootname && strlen(rootname) > 0)
-      sprintf(match_date, "%s-%4ld-%03ld-%02ld%02ld", rootname, year, jDay, month, day);
-    else
-      sprintf(match_date, "%4ld-%03ld-%02ld%02ld", year, jDay, month, day);
+    match_date = formatFilename("%s%s%4ld-%03ld-%02ld%02ld", rootname, separator, year, jDay, month, day);
+    filename = formatFilename("%s.%s", match_date, getHourMinuteSecond());
     checkGenerationFileLocks(match_date);
-    if (rootname && strlen(rootname) > 0)
-      sprintf(filename, "%s-%4ld-%03ld-%02ld%02ld.%s", rootname,
-              year, jDay, month, day, hourNow);
-    else
-      sprintf(filename, "%4ld-%03ld-%02ld%02ld.%s", year, jDay, month, day, hourNow);
-  } else {
-    if (!digits) {
-      if (rootname && strlen(rootname) > 0)
-        sprintf(filename, "%s-%4ld-%03ld-%02ld%02ld", rootname, year, jDay, month, day);
-      else
-        sprintf(filename, "%4ld-%03ld-%02ld%02ld", year, jDay, month, day);
-      if ((fp = fopen(filename, "r"))) {
+    free(match_date);
+    return filename;
+  }
+  if (!digits) {
+    filename = formatFilename("%s%s%4ld-%03ld-%02ld%02ld", rootname, separator, year, jDay, month, day);
+    if ((fp = fopen(filename, "r"))) {
 #if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
-        if (lockf(fileno(fp), F_TEST, 0) == -1) {
-          /* file exists and is locked */
-          fclose(fp);
-          sprintf(buffer, "aborting--previous generation of %s is still active", filename);
-          fprintf(stderr, "Warning: %s\n", buffer);
-          exit(0);
-        }
-#endif
-      }
-    } else {
-      if (!delimiter || strlen(delimiter) == 0)
-        return NULL;
-      if (rootname && strlen(rootname) > 0)
-        sprintf(format, "%s-%%4ld-%%03ld-%%02ld%%02ld%s%%0%ldld", rootname, delimiter, digits);
-      else
-        sprintf(format, "%%4ld-%%03ld-%%02ld%%02ld%s%%0%ldld", delimiter, digits);
-      do {
-        sprintf(filename, format, year, jDay, month, day, index);
-        index++;
-        if (!(fp = fopen(filename, "r")))
-          break;
-        theTime = getTimeInSecs();
-        makeTimeBreakdown(theTime, NULL, &dayDbl, NULL, &jDayDbl, &monthDbl, &yearDbl, NULL);
-        day = dayDbl;
-        jDay = jDayDbl;
-        month = monthDbl;
-        year = yearDbl;
-#if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
-        if (lockf(fileno(fp), F_TEST, 0) == -1) {
-          /* file exists and is locked */
-          fclose(fp);
-          sprintf(buffer, "aborting--previous generation of %s (%s) is still active", rootname,
-                  filename);
-          fprintf(stderr, "Warning: %s\n", buffer);
-          exit(0);
-        }
-#endif
+      if (lockf(fileno(fp), F_TEST, 0) == -1) {
+        /* file exists and is locked */
         fclose(fp);
-      } while (1);
+        fprintf(stderr, "Warning: aborting--previous generation of %s is still active\n", filename);
+        exit(0);
+      }
+#endif
     }
+    return filename;
   }
-  if (!(name = malloc(sizeof(*name) * (strlen(filename) + 1)))) {
-    fprintf(stderr, "Error: memory allocation failure making generation filename\n");
-    exit(1);
-  }
-  return strcpy(name, filename);
+  if (!delimiter || strlen(delimiter) == 0)
+    return NULL;
+  do {
+    filename = formatFilename("%s%s%4ld-%03ld-%02ld%02ld%s%0*ld", rootname, separator, year, jDay, month, day,
+                              delimiter, (int)digits, index);
+    index++;
+    if (!(fp = fopen(filename, "r")))
+      return filename;
+    theTime = getTimeInSecs();
+    makeTimeBreakdown(theTime, NULL, &dayDbl, NULL, &jDayDbl, &monthDbl, &yearDbl, NULL);
+    day = dayDbl;
+    jDay = jDayDbl;
+    month = monthDbl;
+    year = yearDbl;
+#if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
+    if (lockf(fileno(fp), F_TEST, 0) == -1) {
+      /* file exists and is locked */
+      fclose(fp);
+      fprintf(stderr, "Warning: aborting--previous generation of %s (%s) is still active\n", rootname, filename);
+      exit(0);
+    }
+#endif
+    fclose(fp);
+    free(filename);
+  } while (1);
 }
 
 /**
@@ -562,10 +548,7 @@ char *MakeDailyGenerationFilename(char *rootname, long digits, char *delimiter, 
  * @return Newly allocated string containing the monthly generated filename.
  */
 char *MakeMonthlyGenerationFilename(char *rootname, long digits, char *delimiter, long timetag) {
-#if !defined(vxWorks)
-  char buffer[1100];
-#endif
-  char format[100], filename[1024], *name, *hourNow, match_date[1024];
+  char *filename, *match_date, *separator = "-";
   long index = 1;
   FILE *fp;
   double dayDbl, jDayDbl, monthDbl, yearDbl, theTime;
@@ -573,75 +556,52 @@ char *MakeMonthlyGenerationFilename(char *rootname, long digits, char *delimiter
 
   if (digits < 0)
     digits = DEFAULT_GENERATIONS_DIGITS;
+  if (!rootname || strlen(rootname) == 0)
+    rootname = separator = "";
   theTime = getTimeInSecs();
   makeTimeBreakdown(theTime, NULL, &dayDbl, NULL, &jDayDbl, &monthDbl, &yearDbl, NULL);
   month = monthDbl;
   year = yearDbl;
 
   if (timetag) {
-    hourNow = getHourMinuteSecond();
-    if (rootname && strlen(rootname) > 0)
-      sprintf(match_date, "%s-%4ld-%02ld", rootname, year, month);
-    else
-      sprintf(match_date, "%4ld-%02ld", year, month);
+    match_date = formatFilename("%s%s%4ld-%02ld", rootname, separator, year, month);
+    filename = formatFilename("%s.%s", match_date, getHourMinuteSecond());
     checkGenerationFileLocks(match_date);
-    if (rootname && strlen(rootname) > 0)
-      sprintf(filename, "%s-%4ld-%02ld.%s", rootname,
-              year, month, hourNow);
-    else
-      sprintf(filename, "%4ld-%02ld.%s", year, month, hourNow);
-  } else {
-    if (!digits) {
-      if (rootname && strlen(rootname) > 0)
-        sprintf(filename, "%s-%4ld-%02ld", rootname, year, month);
-      else
-        sprintf(filename, "%4ld-%02ld", year, month);
-      if ((fp = fopen(filename, "r"))) {
+    free(match_date);
+    return filename;
+  }
+  if (!digits) {
+    filename = formatFilename("%s%s%4ld-%02ld", rootname, separator, year, month);
+    if ((fp = fopen(filename, "r"))) {
 #if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
-        if (lockf(fileno(fp), F_TEST, 0) == -1) {
-          /* file exists and is locked */
-          fclose(fp);
-          sprintf(buffer, "aborting--previous generation of %s is still active", filename);
-          fprintf(stderr, "Warning: %s\n", buffer);
-          exit(0);
-        }
-#endif
-      }
-    } else {
-      if (!delimiter || strlen(delimiter) == 0)
-        return NULL;
-      if (rootname && strlen(rootname) > 0)
-        sprintf(format, "%s-%%4ld-%%02ld%s%%0%ldld", rootname, delimiter, digits);
-      else
-        sprintf(format, "%%4ld-%%02ld%s%%0%ldld", delimiter, digits);
-      do {
-        sprintf(filename, format, year, month, index);
-        index++;
-        if (!(fp = fopen(filename, "r")))
-          break;
-          /* theTime = getTimeInSecs(); */
-          /* makeTimeBreakdown(theTime, NULL, &dayDbl, NULL, &jDayDbl, &monthDbl, &yearDbl, NULL); */
-          /* month = monthDbl; */
-          /* year = yearDbl; */
-#if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
-        if (lockf(fileno(fp), F_TEST, 0) == -1) {
-          /* file exists and is locked */
-          fclose(fp);
-          sprintf(buffer, "aborting--previous generation of %s (%s) is still active", rootname,
-                  filename);
-          fprintf(stderr, "Warning: %s\n", buffer);
-          exit(0);
-        }
-#endif
+      if (lockf(fileno(fp), F_TEST, 0) == -1) {
+        /* file exists and is locked */
         fclose(fp);
-      } while (1);
+        fprintf(stderr, "Warning: aborting--previous generation of %s is still active\n", filename);
+        exit(0);
+      }
+#endif
     }
+    return filename;
   }
-  if (!(name = malloc(sizeof(*name) * (strlen(filename) + 1)))) {
-    fprintf(stderr, "Error: memory allocation failure making generation filename\n");
-    exit(1);
-  }
-  return strcpy(name, filename);
+  if (!delimiter || strlen(delimiter) == 0)
+    return NULL;
+  do {
+    filename = formatFilename("%s%s%4ld-%02ld%s%0*ld", rootname, separator, year, month, delimiter, (int)digits, index);
+    index++;
+    if (!(fp = fopen(filename, "r")))
+      return filename;
+#if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
+    if (lockf(fileno(fp), F_TEST, 0) == -1) {
+      /* file exists and is locked */
+      fclose(fp);
+      fprintf(stderr, "Warning: aborting--previous generation of %s (%s) is still active\n", rootname, filename);
+      exit(0);
+    }
+#endif
+    fclose(fp);
+    free(filename);
+  } while (1);
 }
 
 /**
@@ -682,14 +642,15 @@ char *getHourMinuteSecond() {
  */
 void checkGenerationFileLocks(char *match_date) {
 #if !defined(vxWorks) && !defined(__rtems__) && !defined(__CYGWIN__)
-  char comm[1024], filename[2048], buffer[1024];
+  char *comm, filename[2048];
   FILE *handle, *fp;
 
-  sprintf(comm, "ls %s* 2> /dev/stdout", match_date);
+  comm = formatFilename("ls %s* 2> /dev/stdout", match_date);
   if (!(handle = popen(comm, "r"))) {
     fprintf(stderr, "Error: no data returned from popen call\n");
     exit(1);
   }
+  free(comm);
   while (!feof(handle)) {
     if (fgets(filename, sizeof(filename), handle)) {
       if (filename[strlen(filename) - 1] == '\n') {
@@ -700,9 +661,7 @@ void checkGenerationFileLocks(char *match_date) {
       if (lockf(fileno(fp), F_TEST, 0) == -1) {
         /* file exists and is locked */
         fclose(fp);
-        sprintf(buffer, "aborting--previous generation %s is still active",
-                filename);
-        fprintf(stderr, "Warning: %s\n", buffer);
+        fprintf(stderr, "Warning: aborting--previous generation %s is still active\n", filename);
         exit(0);
       }
       fclose(fp);

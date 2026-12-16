@@ -2963,7 +2963,7 @@ char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *param
   int32_t index, type;
   char *parValue;
   void *value;
-  char *format = NULL;
+  char *format = NULL, formatBuffer[SDDS_PRINT_BUFLEN];
 
   if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_GetParameterAsFormattedString"))
     return (NULL);
@@ -3019,6 +3019,7 @@ char *SDDS_GetParameterAsFormattedString(SDDS_DATASET *SDDS_dataset, char *param
   value = SDDS_dataset->parameter[index];
 
   if (!SDDS_StringIsBlank(format)) {
+    format = (char *)SDDS_AdjustIntegerFormat(format, type, formatBuffer, sizeof(formatBuffer));
     switch (type) {
     case SDDS_LONGDOUBLE:
       parValue = SDDS_AllocateFormattedString(format, *(long double *)value);

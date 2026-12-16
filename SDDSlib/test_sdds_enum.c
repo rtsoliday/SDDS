@@ -1464,6 +1464,67 @@ static void stringUnitsConversionTests(const char *directory) {
   CHECK(SDDS_Terminate(&reader));
 }
 
+/** @brief A format with another length than its integer, such as %ld for SDDS_LONG, shows the same number. */
+static void integerFormatTests(void) {
+  SDDS_DATASET dataset = {0};
+  short shortValue = -2;
+  unsigned short ushortValue = 65535;
+  int32_t longValue = -70000;
+  uint32_t ulongValue = 4294967295u;
+  int64_t long64Value = -5000000000;
+  uint64_t ulong64Value = UINT64_MAX;
+  struct {
+    void *value;
+    int32_t type;
+    const char *format, *expected;
+  } cases[] = {
+    {&longValue, SDDS_LONG, "%ld", "-70000"}, {&longValue, SDDS_LONG, "%d", "-70000"},
+    {&longValue, SDDS_LONG, "%hd", "-70000"}, {&longValue, SDDS_LONG, "%lld", "-70000"},
+    {&longValue, SDDS_LONG, "%%%-8ld|%%", "%-70000  |%"}, {&longValue, SDDS_LONG, "%+010ld", "-000070000"},
+    {&longValue, SDDS_LONG, "%lx", "fffeee90"}, {&longValue, SDDS_LONG, NULL, "-70000"},
+    {&longValue, SDDS_LONG, "text %%", "text %"},
+    {&ulongValue, SDDS_ULONG, "%lu", "4294967295"}, {&ulongValue, SDDS_ULONG, "%u", "4294967295"},
+    {&long64Value, SDDS_LONG64, "%d", "-5000000000"}, {&long64Value, SDDS_LONG64, "%ld", "-5000000000"},
+    {&long64Value, SDDS_LONG64, "%14.12ld", " -005000000000"}, {&long64Value, SDDS_LONG64, "%" PRId64, "-5000000000"},
+    {&ulong64Value, SDDS_ULONG64, "%u", "18446744073709551615"}, {&ulong64Value, SDDS_ULONG64, "%" PRIu64, "18446744073709551615"},
+    {&shortValue, SDDS_SHORT, "%hd", "-2"}, {&shortValue, SDDS_SHORT, "%ld", "-2"}, {&shortValue, SDDS_SHORT, "%hx", "fffe"},
+    {&ushortValue, SDDS_USHORT, "%hu", "65535"}, {&ushortValue, SDDS_USHORT, "%lu", "65535"}};
+  char buffer[SDDS_PRINT_BUFLEN], *result;
+  size_t i;
+
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    FILE *fp = tmpfile();
+    CHECK(SDDS_SprintTypedValue(cases[i].value, 0, cases[i].type, cases[i].format, buffer, 0));
+    CHECK(!strcmp(buffer, cases[i].expected));
+    CHECK(fp && SDDS_PrintTypedValue(cases[i].value, 0, cases[i].type, (char *)cases[i].format, fp, 0));
+    rewind(fp);
+    CHECK(fgets(buffer, sizeof(buffer), fp) && !strcmp(buffer, cases[i].expected));
+    fclose(fp);
+  }
+  CHECK(SDDS_SprintTypedValueFactor(&longValue, 0, SDDS_LONG, "%ld", buffer, 0, 2.0) && !strcmp(buffer, "-140000"));
+  CHECK(SDDS_SprintTypedValueFactor(&long64Value, 0, SDDS_LONG64, "%d", buffer, 0, 2.0) && !strcmp(buffer, "-10000000000"));
+  /* Nothing is changed if the length is right, the type is no integer or the buffer is too small. */
+  CHECK(!SDDS_AdjustIntegerFormat(NULL, SDDS_LONG, buffer, sizeof(buffer)));
+  CHECK(SDDS_AdjustIntegerFormat("%le", SDDS_DOUBLE, buffer, sizeof(buffer)) != buffer);
+  CHECK(SDDS_AdjustIntegerFormat("%d", SDDS_LONG, buffer, sizeof(buffer)) != buffer);
+  CHECK(SDDS_AdjustIntegerFormat("%10ld", SDDS_LONG, buffer, 4) != buffer);
+
+  CHECK(SDDS_InitializeOutput(&dataset, SDDS_ASCII, 1, NULL, NULL, NULL));
+  CHECK(SDDS_DefineParameter(&dataset, "value", NULL, NULL, NULL, "%ld", SDDS_LONG, NULL) == 0);
+  /* The format is also used to write the fixed value into the header. */
+  CHECK(SDDS_DefineParameter1(&dataset, "fixed", NULL, NULL, NULL, "%ld", SDDS_LONG, &longValue) == 1);
+  CHECK(!strcmp(dataset.layout.parameter_definition[1].fixed_value, "-70000"));
+  CHECK(SDDS_SaveLayout(&dataset) && SDDS_StartPage(&dataset, 0));
+  CHECK(SDDS_SetParameter(&dataset, SDDS_SET_BY_INDEX | SDDS_PASS_BY_VALUE, 0, longValue));
+  result = SDDS_GetParameterAsFormattedString(&dataset, "value", NULL, NULL);
+  CHECK(result && !strcmp(result, "-70000"));
+  free(result);
+  result = SDDS_GetParameterAsFormattedString(&dataset, "value", NULL, "%8ld");
+  CHECK(result && !strcmp(result, "  -70000"));
+  free(result);
+  CHECK(SDDS_Terminate(&dataset));
+}
+
 /** @brief Header string formats keep legacy acceptance; formatting a string requires one string conversion. */
 static void stringFormatTests(void) {
   SDDS_DATASET dataset = {0};
@@ -1685,6 +1746,7 @@ int main(int argc, char **argv) {
   applicationDefinitionStringTests(argv[1]);
   blankFormatStringTests(argv[1]);
   stringUnitsConversionTests(argv[1]);
+  integerFormatTests();
   stringFormatTests();
   enumPresentationQuotingTests();
   rejectedArrayAssignmentTests();

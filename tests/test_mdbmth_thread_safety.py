@@ -1,5 +1,6 @@
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -646,8 +647,29 @@ static int run_rng_test(void)
   return 0;
 }
 
+/* Arguments: kind, root name, digits, delimiter, time tag, last file */
+static int print_generation_filename(char **argv)
+{
+  long digits = atol(argv[2]), timetag = atol(argv[4]);
+  char *name;
+
+  if (!strcmp(argv[0], "generation"))
+    name = MakeGenerationFilename(argv[1], digits, argv[3], argv[5]);
+  else if (!strcmp(argv[0], "daily"))
+    name = MakeDailyGenerationFilename(argv[1], digits, argv[3], timetag);
+  else if (!strcmp(argv[0], "monthly"))
+    name = MakeMonthlyGenerationFilename(argv[1], digits, argv[3], timetag);
+  else
+    name = MakeSCRDailyTimeGenerationFilename(argv[1]);
+  puts(name ? name : "none");
+  free(name);
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
+  if (argc == 8 && !strcmp(argv[1], "filename"))
+    return print_generation_filename(argv + 2);
   if (argc > 1 && !strcmp(argv[1], "threads"))
     return run_thread_test();
   if (argc > 1 && !strcmp(argv[1], "rng"))
@@ -752,3 +774,51 @@ def test_mdbmth_locked_rand_preserves_process_srand(mdbmth_harness):
   result = run_harness(mdbmth_harness, "rng")
   assert result.stderr == ""
   assert result.stdout == "rng-compatible\n"
+
+
+DATES = {"daily": r"\d{4}-\d{3}-\d{4}", "monthly": r"\d{4}-\d{2}"}
+
+
+def generation_filename(harness, kind, root, digits=4, delimiter=".", timetag=0, last=""):
+  result = run_harness(harness, "filename", kind, root, str(digits), delimiter, str(timetag), last)
+  assert result.stderr == ""
+  return result.stdout.removesuffix("\n")
+
+
+# Names of 72 characters and more overflowed a buffer, and a % in them was taken for a conversion.
+@pytest.mark.parametrize("root", ["log", "log%d%s%n", "x" * 73, "x" * 3000], ids=["short", "percent", "73", "3000"])
+def test_generation_filenames_of_any_length(mdbmth_harness, tmp_path, root):
+  root = (tmp_path / root).as_posix()
+  start = re.escape(root)
+  assert generation_filename(mdbmth_harness, "generation", root, delimiter="-") == f"{root}-0001"
+  assert re.fullmatch(start + r"\d{4}-\d{3}-\d{4}-\d{6}", generation_filename(mdbmth_harness, "scr", root))
+  for kind, date in DATES.items():
+    assert re.fullmatch(f"{start}-{date}[.]0001", generation_filename(mdbmth_harness, kind, root))
+    assert re.fullmatch(f"{start}-{date}", generation_filename(mdbmth_harness, kind, root, digits=0))
+    assert re.fullmatch(f"{start}-{date}[.]" + r"\d\d:\d\d:\d\d", generation_filename(mdbmth_harness, kind, root, timetag=1))
+
+
+@pytest.mark.parametrize("kind", ["generation", *DATES])
+def test_generation_filenames_count_existing_files(mdbmth_harness, tmp_path, kind):
+  root = (tmp_path / ("long%name" * 10)).as_posix()
+  names = []
+  for _ in range(3):
+    names.append(generation_filename(mdbmth_harness, kind, root, digits=2, delimiter="_%d_"))
+    open(names[-1], "w").close()
+  assert [name.rpartition("_%d_")[2] for name in names] == ["01", "02", "03"]
+  assert len({name.rpartition("_%d_")[0] for name in names}) == 1 and all(name.startswith(root) for name in names)
+
+
+def test_generation_filename_follows_the_last_file(mdbmth_harness, tmp_path):
+  root = (tmp_path / ("x" * 120)).as_posix()
+  assert generation_filename(mdbmth_harness, "generation", root, delimiter="-", last=f"{root}-0041") == f"{root}-0042"
+  result = subprocess.run([str(mdbmth_harness), "filename", "generation", root, "4", "-", "0", "y" * 2000],
+                          capture_output=True, text=True)
+  assert result.returncode == 1 and result.stderr == f"Error: Error scanning name of last file: {'y' * 2000}\n"
+
+
+@pytest.mark.parametrize("kind", DATES)
+def test_generation_filenames_without_a_root_or_delimiter(mdbmth_harness, kind):
+  assert re.fullmatch(DATES[kind] + "[.]0001", generation_filename(mdbmth_harness, kind, ""))
+  assert generation_filename(mdbmth_harness, kind, "log", delimiter="") == "none"
+  assert generation_filename(mdbmth_harness, "generation", "") == "none"
