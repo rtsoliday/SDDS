@@ -465,6 +465,20 @@ char *MakeSCRDailyTimeGenerationFilename(char *rootname) {
   } while (1);
 }
 
+static char *appendFilenameTimeTag(const char *date) {
+  const char *timeTag = getHourMinuteSecond();
+  if (!timeTag)
+    return NULL;
+#ifdef _WIN32
+  /* Windows reserves colons in filenames. Leave the clock string unchanged. */
+  char suffix[9];
+  memcpy(suffix, timeTag, sizeof(suffix));
+  suffix[2] = suffix[5] = '-';
+  timeTag = suffix;
+#endif
+  return formatFilename("%s.%s", date, timeTag);
+}
+
 /**
  * @brief Generate a new daily filename. Can include a time tag or a numeric index.
  * @param rootname Base name for the file.
@@ -493,7 +507,7 @@ char *MakeDailyGenerationFilename(char *rootname, long digits, char *delimiter, 
 
   if (timetag) {
     match_date = formatFilename("%s%s%4ld-%03ld-%02ld%02ld", rootname, separator, year, jDay, month, day);
-    filename = formatFilename("%s.%s", match_date, getHourMinuteSecond());
+    filename = appendFilenameTimeTag(match_date);
     checkGenerationFileLocks(match_date);
     free(match_date);
     return filename;
@@ -565,7 +579,7 @@ char *MakeMonthlyGenerationFilename(char *rootname, long digits, char *delimiter
 
   if (timetag) {
     match_date = formatFilename("%s%s%4ld-%02ld", rootname, separator, year, month);
-    filename = formatFilename("%s.%s", match_date, getHourMinuteSecond());
+    filename = appendFilenameTimeTag(match_date);
     checkGenerationFileLocks(match_date);
     free(match_date);
     return filename;

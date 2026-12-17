@@ -795,7 +795,8 @@ def test_generation_filenames_of_any_length(mdbmth_harness, tmp_path, root):
   for kind, date in DATES.items():
     assert re.fullmatch(f"{start}-{date}[.]0001", generation_filename(mdbmth_harness, kind, root))
     assert re.fullmatch(f"{start}-{date}", generation_filename(mdbmth_harness, kind, root, digits=0))
-    assert re.fullmatch(f"{start}-{date}[.]" + r"\d\d:\d\d:\d\d", generation_filename(mdbmth_harness, kind, root, timetag=1))
+    time_pattern = r"\d\d-\d\d-\d\d" if os.name == "nt" else r"\d\d:\d\d:\d\d"
+    assert re.fullmatch(f"{start}-{date}[.]" + time_pattern, generation_filename(mdbmth_harness, kind, root, timetag=1))
 
 
 @pytest.mark.parametrize("kind", ["generation", *DATES])
