@@ -3117,6 +3117,8 @@ void drawSddsplotLines(PLOT_DATA *dataset, long linetypeDefault,
   drawLineSpec = dataset->drawLineSpec;
   for (iline = 0; iline < dataset->drawLineSpecs; iline++)
     {
+      if (drawLineSpec[iline].flags & DRAW_LINE_SKIP)
+        continue;
       if (drawLineSpec[iline].flags & DRAW_LINE_LINETYPEGIVEN)
         {
           set_linetype(drawLineSpec[iline].linetype);

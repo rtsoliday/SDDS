@@ -609,6 +609,74 @@ void assign_enumerate_values(PLOT_SPEC *plspec)
 
 
 
+/**
+ * @brief Converts -drawLine data coordinates to log10 for a log-scaled plane.
+ *
+ * Coordinates supplied as x0value/x1value or x0parameter/x1parameter (or the y
+ * equivalents) are in user data units, so when the plane is plotted logarithmically
+ * they must be transformed in the same way as the data.  Fractional (p/q) positions
+ * are unaffected.  Lines with non-positive coordinates are flagged so that they are
+ * not drawn.
+ *
+ * @param plspec Plot specification.
+ * @param dataset Dataset whose draw-line specifications are converted.
+ * @param yPlane 0 for x plane, 1 for y plane.
+ */
+static void logDrawLineCoordinates(PLOT_SPEC *plspec, PLOT_DATA *dataset, short yPlane) {
+  long i, j;
+  DRAW_LINE_SPEC *reqSpec, *spec;
+  unsigned long givenFlag[2], paramFlag[2];
+  double *value[2];
+  char *paramName[2];
+  const char *optionName[2];
+
+  for (i = 0; i < dataset->drawLineSpecs; i++) {
+    spec = dataset->drawLineSpec + i;
+    reqSpec = plspec->plot_request[dataset->request_index].drawLineSpec + i;
+    if (yPlane) {
+      givenFlag[0] = DRAW_LINE_Y0GIVEN;
+      givenFlag[1] = DRAW_LINE_Y1GIVEN;
+      paramFlag[0] = DRAW_LINE_Y0PARAM;
+      paramFlag[1] = DRAW_LINE_Y1PARAM;
+      value[0] = &spec->y0;
+      value[1] = &spec->y1;
+      paramName[0] = reqSpec->y0Param;
+      paramName[1] = reqSpec->y1Param;
+      optionName[0] = "y0value";
+      optionName[1] = "y1value";
+    } else {
+      givenFlag[0] = DRAW_LINE_X0GIVEN;
+      givenFlag[1] = DRAW_LINE_X1GIVEN;
+      paramFlag[0] = DRAW_LINE_X0PARAM;
+      paramFlag[1] = DRAW_LINE_X1PARAM;
+      value[0] = &spec->x0;
+      value[1] = &spec->x1;
+      paramName[0] = reqSpec->x0Param;
+      paramName[1] = reqSpec->x1Param;
+      optionName[0] = "x0value";
+      optionName[1] = "x1value";
+    }
+    for (j = 0; j < 2; j++) {
+      /* GIVEN is set in the dataset copy for both literal values and parameter values */
+      if (!(spec->flags & givenFlag[j]))
+        continue;
+      if (*value[j] > 0)
+        *value[j] = log10(*value[j]);
+      else {
+        if (!(spec->flags & DRAW_LINE_SKIP)) {
+          if (reqSpec->flags & paramFlag[j])
+            fprintf(stderr, "Warning: -drawLine not drawn because parameter %s has non-positive value %g on log scale\n",
+                    paramName[j] ? paramName[j] : "?", *value[j]);
+          else
+            fprintf(stderr, "Warning: -drawLine not drawn because %s=%g is non-positive on log scale\n",
+                    optionName[j], *value[j]);
+        }
+        spec->flags |= DRAW_LINE_SKIP;
+      }
+    }
+  }
+}
+
 void perform_dataset_conversions(PLOT_SPEC *plspec)
 {
   long set, request, mode, setnumber, i, last_panel=0, last_datapage=0, last_file=0;
@@ -705,6 +773,7 @@ void perform_dataset_conversions(PLOT_SPEC *plspec)
             dataset->x1[i] /= dataset->x[i];
           dataset->x[i] = log10(dataset->x[i]);
         }
+        logDrawLineCoordinates(plspec, dataset, 0);
         if (plreq->limit.xmin>0)
           plreq->limit.cxmin = log10(plreq->limit.cxmin);
         else
@@ -738,6 +807,7 @@ void perform_dataset_conversions(PLOT_SPEC *plspec)
             dataset->y1[i] /= dataset->y[i];
           dataset->y[i] = log10(dataset->y[i]);
         }
+        logDrawLineCoordinates(plspec, dataset, 1);
         if (plreq->limit.ymin>0)
           plreq->limit.cymin = log10(plreq->limit.cymin);
         else

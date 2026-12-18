@@ -243,6 +243,8 @@ typedef struct {
 #define DRAW_LINE_Y1PARAM         0x080000U
 #define DRAW_LINE_P1PARAM         0x100000U
 #define DRAW_LINE_Q1PARAM         0x200000U
+/* Set when a log-scaled coordinate is non-positive; the line is not drawn */
+#define DRAW_LINE_SKIP            0x400000U
 
 typedef struct {
   unsigned long flags;
