@@ -152,6 +152,16 @@ def test_failed_backup_preserves_original(tmp_path):
   assert source.read_bytes() == before
 
 
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+def test_ascii_quoted_comment_across_buffers(tmp_path, suffix, compress):
+  """A quoted field may extend past the initial SDDS_MAXLINE buffer."""
+  source = tmp_path / ("long.sdds" + suffix)
+  label = "x" * 1024 + " ! y"
+  source.write_bytes(compress(('SDDS1\n&column name=s,type=string &end\n&column name=i,type=long &end\n'
+                               f'&data mode=ascii &end\n1\n"{label}" 42 ! comment\n').encode("ascii")))
+  assert run("sdds2stream", source, "-column=s,i", "-noquotes", "-delimiter=:").stdout == label + ":42\n"
+
+
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_longdouble) != 16 or platform.machine().lower() not in ("x86_64", "amd64"),
                     reason="requires padded x87 long doubles")
 @pytest.mark.parametrize("suffix,compress", COMPRESSIONS + [(".lzma", lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE))])

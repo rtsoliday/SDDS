@@ -1827,7 +1827,6 @@ char *fgetsSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *sle
   while ((fgetsReturn = fgets(sInsert, spaceLeft, fp))) {
     if (newLine && sInsert[0] == '!')
       continue;
-    SDDS_CutOutComments(SDDS_dataset, sInsert, skip_char);
     length = strlen(sInsert);
     if (sInsert[length - 1] != '\n' && !feof(fp)) {
       /* buffer wasn't long enough to get the whole line.  Resize and add more data. */
@@ -1841,6 +1840,7 @@ char *fgetsSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *sle
   }
   if (!fgetsReturn)
     return NULL;
+  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
   return (*s);
 }
 
@@ -1905,7 +1905,6 @@ char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   while ((fgetsReturn = lzma_gets(sInsert, spaceLeft, lzmafp))) {
     if (newLine && sInsert[0] == '!')
       continue;
-    SDDS_CutOutComments(SDDS_dataset, sInsert, skip_char);
     length = strlen(sInsert);
     if (sInsert[length - 1] != '\n' && !lzma_eof(lzmafp)) {
       /* buffer wasn't long enough to get the whole line.  Resize and add more data. */
@@ -1919,6 +1918,7 @@ char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   }
   if (!fgetsReturn)
     return NULL;
+  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
   return (*s);
 }
 
@@ -1986,7 +1986,6 @@ char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   while ((fgetsReturn = gzeof(gzfp) ? NULL : gzgets(gzfp, sInsert, spaceLeft))) {
     if (newLine && sInsert[0] == '!')
       continue;
-    SDDS_CutOutComments(SDDS_dataset, sInsert, skip_char);
     length = strlen(sInsert);
     if (sInsert[length - 1] != '\n' && !gzeof(gzfp)) {
       /* buffer wasn't int32_t enough to get the whole line.  Resize and add more data. */
@@ -2000,6 +1999,7 @@ char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   }
   if (!fgetsReturn)
     return NULL;
+  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
   return (*s);
 }
 #endif
