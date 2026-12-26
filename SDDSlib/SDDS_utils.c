@@ -1943,7 +1943,9 @@ char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
  * @see gzgets
  */
 char *fgetsGZipSkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, gzFile gzfp, char skip_char /* ignore lines that begin with this character */) {
-  while (gzgets(gzfp, s, slen)) {
+  /* zlib 1.3.2 can report Z_BUF_ERROR on a second read past a clean EOF.
+   * Leave the original status intact for the caller's gzerror check. */
+  while (!gzeof(gzfp) && gzgets(gzfp, s, slen)) {
     if (s[0] != skip_char) {
       SDDS_CutOutComments(SDDS_dataset, s, skip_char);
       return (s);
@@ -1981,7 +1983,7 @@ char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   sInsert = *s;
   spaceLeft = *slen;
   newLine = 1;
-  while ((fgetsReturn = gzgets(gzfp, sInsert, spaceLeft))) {
+  while ((fgetsReturn = gzeof(gzfp) ? NULL : gzgets(gzfp, sInsert, spaceLeft))) {
     if (newLine && sInsert[0] == '!')
       continue;
     SDDS_CutOutComments(SDDS_dataset, sInsert, skip_char);
