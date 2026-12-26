@@ -976,20 +976,12 @@ int32_t SDDS_ReadAsciiParameters(SDDS_DATASET *SDDS_dataset) {
     if (definition->fixed_value) {
       scanned = SDDS_ScanFixedValue(definition->fixed_value, definition->type, SDDS_dataset->parameter[i]);
     } else {
-      char *line;
+      int32_t status = SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, NULL);
+      char *line = bigBuffer;
       size_t length;
-#if defined(zLib)
-      if (layout->gzipFile)
-        line = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->gzfp, '!');
-      else
-#endif
-      if (layout->lzmaFile)
-        line = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->lzmafp, '!');
-      else
-        line = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, layout->fp, '!');
-      if (!line) {
+      if (status != 1) {
         free(bigBuffer);
-        if (first_read)
+        if (first_read && status < 0)
           return -1;
         SDDS_SetError("Unable to read parameters--data ends prematurely (SDDS_ReadAsciiParameters)");
         return 0;
@@ -1041,49 +1033,21 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
   int32_t bigBufferSize = 0;
   char *bigBufferCopy;
   int32_t bigBufferCopySize;
-  /*  ARRAY_DEFINITION *array_definition; */
   SDDS_ARRAY *array;
-#if defined(zLib)
-  gzFile gzfp = NULL;
-#endif
-  FILE *fp = NULL;
-  struct lzmafile *lzmafp = NULL;
 
   layout = &SDDS_dataset->layout;
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = layout->gzfp;
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = layout->lzmafp;
-    } else {
-      fp = layout->fp;
-    }
-#if defined(zLib)
-  }
-#endif
   if (layout->n_arrays > 0) {
     if (!(bigBuffer = SDDS_Malloc(sizeof(*bigBuffer) * (bigBufferSize = INITIAL_BIG_BUFFER_SIZE)))) {
-      SDDS_SetError("Unable to read parameters--buffer allocation failure (SDDS_ReadAsciiArrays)");
+      SDDS_SetError("Unable to read arrays--buffer allocation failure (SDDS_ReadAsciiArrays)");
       return (0);
     }
   }
   for (i = 0; i < layout->n_arrays; i++) {
-    char *line;
-#if defined(zLib)
-    if (layout->gzipFile)
-      line = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!');
-    else
-#endif
-    if (layout->lzmaFile)
-      line = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!');
-    else
-      line = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!');
-    if (!line || SDDS_StringIsBlank(line)) {
+    int32_t status = SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, NULL);
+    if (status != 1 || SDDS_StringIsBlank(bigBuffer)) {
       free(bigBuffer);
       free(buffer);
-      if (!i && !line)
+      if (!i && status < 0)
         return -1;
       SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
       return 0;
@@ -1131,29 +1095,12 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
     bigBuffer[0] = 0;
     do {
       if (SDDS_StringIsBlank(bigBuffer)) {
-        bigBuffer[0] = 0;
-#if defined(zLib)
-        if (SDDS_dataset->layout.gzipFile) {
-          if (!fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-            SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-            return (0);
-          }
-        } else {
-#endif
-          if (SDDS_dataset->layout.lzmaFile) {
-            if (!fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-              SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-              return (0);
-            }
-          } else {
-            if (!fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!') || SDDS_StringIsBlank(bigBuffer)) {
-              SDDS_SetError("Unable to read array--dimensions missing (SDDS_ReadAsciiArrays)");
-              return (0);
-            }
-          }
-#if defined(zLib)
+        if (SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, NULL) != 1 || SDDS_StringIsBlank(bigBuffer)) {
+          free(bigBuffer);
+          free(buffer);
+          SDDS_SetError("Unable to read array--values missing (SDDS_ReadAsciiArrays)");
+          return 0;
         }
-#endif
       }
       /* copy the bigBuffer because SDDS_ScanData2 will change the bigBufferCopy pointer that SDDS_ScanData
          cannot do becuase bigBuffer is a static variable. This change was implemented to greatly improve
@@ -1303,8 +1250,8 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
   int pageDataRead = 0;
   int64_t n_rows, i, j, k, rows_to_store;
   /*  int32_t page_number; */
-  char s[SDDS_MAXLINE];
-  char *dataRead, *bigBufferCopy;
+  char *bigBufferCopy;
+  int32_t dataRead = 0;
   int32_t bigBufferCopySize;
   char *bigBuffer = NULL;
   int32_t bigBufferSize = 0;
@@ -1342,23 +1289,19 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     /* if no columns or arrays and only fixed value parameters, then only one "page" allowed */
     return (SDDS_dataset->page_number = -1);
 
-  if (SDDS_dataset->page_number == 0) {
+  if (SDDS_dataset->page_number == 0 && SDDS_dataset->layout.data_mode.additional_header_lines > 0) {
+    bigBufferSize = INITIAL_BIG_BUFFER_SIZE;
+    if (!(bigBuffer = SDDS_Malloc(bigBufferSize)))
+      return 0;
     for (i = 0; i < SDDS_dataset->layout.data_mode.additional_header_lines; i++) {
-      char *line;
-#if defined(zLib)
-      if (gzfp)
-        line = fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!');
-      else
-#endif
-      if (lzmafp)
-        line = fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!');
-      else
-        line = fgetsSkipComments(SDDS_dataset, s, SDDS_MAXLINE, fp, '!');
-      if (!line) {
+      if (SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, NULL) != 1) {
+        free(bigBuffer);
         SDDS_SetError("Missing additional header line (SDDS_ReadAsciiPage)");
         return 0;
       }
     }
+    free(bigBuffer);
+    bigBuffer = NULL;
   }
 
   /* the next call increments the page number */
@@ -1410,28 +1353,15 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     n_rows = 0;
     no_row_counts = 0;
     if (!SDDS_dataset->layout.data_mode.no_row_counts) {
-      char *line;
-#if defined(zLib)
-      if (layout->gzipFile)
-        line = fgetsGZipSkipComments(SDDS_dataset, s, SDDS_MAXLINE, gzfp, '!');
-      else
-#endif
-      if (layout->lzmaFile)
-        line = fgetsLZMASkipComments(SDDS_dataset, s, SDDS_MAXLINE, lzmafp, '!');
-      else {
-        do {
-          SDDS_dataset->rowcount_offset = ftell(fp);
-          line = fgets(s, SDDS_MAXLINE, fp);
-        } while (line && s[0] == '!');
-      }
-      if (!line) {
+      retval = SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, &SDDS_dataset->rowcount_offset);
+      if (retval != 1) {
         free(bigBuffer);
-        if (!pageDataRead)
+        if (retval < 0 && !pageDataRead)
           return asciiEndOfInput(SDDS_dataset);
         SDDS_SetError("Unable to read page--missing row count after parameters or arrays (SDDS_ReadAsciiPage)");
         return 0;
       }
-      if (sscanf(s, "%" SCNd64, &n_rows) != 1 || n_rows < 0) {
+      if (sscanf(bigBuffer, "%" SCNd64, &n_rows) != 1 || n_rows < 0) {
         free(bigBuffer);
         SDDS_SetError("Unable to read page--file has no (valid) number-of-rows entry (SDDS_ReadAsciiPage)");
         return (0);
@@ -1467,7 +1397,6 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 
     /* read the page values */
     j = end_of_data = k = 0;
-    s[0] = 0;
     if (!no_row_counts && n_rows == 0) {
       SDDS_dataset->n_rows = 0;
       if (bigBuffer)
@@ -1486,7 +1415,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         }
       }
       lineCount = 0;
-      dataRead = NULL;
+      dataRead = 0;
       for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
         int32_t scanned;
         if (k == 0 && sparse_statistics != 0) {
@@ -1504,73 +1433,38 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
           continue;
         if (SDDS_StringIsBlank(bigBufferCopy)) {
-          bigBuffer[0] = 0;
-          bigBufferCopy = bigBuffer;
-          dataRead = NULL;
-#if defined(zLib)
-          if (SDDS_dataset->layout.gzipFile) {
-            if (!(dataRead = fgetsGZipSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, gzfp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
-              SDDS_dataset->n_rows = j;
-              if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
-                end_of_data = 1;
-                break;
-              }
-              /* error, but may be recoverable */
-              gzseek(gzfp, 0L, SEEK_END);
-              freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-              if (SDDS_dataset->autoRecover) {
-                SDDS_dataset->autoRecovered = 1;
-                SDDS_ClearErrors();
-                return (SDDS_dataset->page_number);
-              }
-              SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
-              SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-              return (0);
-            }
-          } else {
-#endif
-            if (SDDS_dataset->layout.lzmaFile) {
-              if (!(dataRead = fgetsLZMASkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, lzmafp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
-                SDDS_dataset->n_rows = j;
-                if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
-                  end_of_data = 1;
-                  break;
-                }
-                /* error, but may be recoverable */
-                lzma_seek(lzmafp, 0L, SEEK_END);
-                freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-                if (SDDS_dataset->autoRecover) {
-                  SDDS_dataset->autoRecovered = 1;
-                  SDDS_ClearErrors();
-                  return (SDDS_dataset->page_number);
-                }
-                SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
-                SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-                return (0);
-              }
-            } else {
-              if (!(dataRead = fgetsSkipCommentsResize(SDDS_dataset, &bigBuffer, &bigBufferSize, fp, '!')) || SDDS_StringIsBlank(bigBuffer)) {
-                SDDS_dataset->n_rows = j;
-                if (no_row_counts && !lineCount && (dataRead || asciiStreamAtEnd(layout))) {
-                  end_of_data = 1;
-                  break;
-                }
-                /* error, but may be recoverable */
-                fseek(fp, 0L, SEEK_END);
-                freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-                if (SDDS_dataset->autoRecover) {
-                  SDDS_dataset->autoRecovered = 1;
-                  SDDS_ClearErrors();
-                  return (SDDS_dataset->page_number);
-                }
-                SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
-                SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-                return (0);
-              }
-            }
-#if defined(zLib)
+          retval = SDDS_ReadAsciiLine(SDDS_dataset, &bigBuffer, &bigBufferSize, NULL);
+          dataRead = retval == 1;
+          if (!retval) {
+            freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+            return 0;
           }
+          if (!dataRead || SDDS_StringIsBlank(bigBuffer)) {
+            SDDS_dataset->n_rows = j;
+            if (no_row_counts && !lineCount) {
+              end_of_data = 1;
+              break;
+            }
+            /* Only a missing row or blank line is recoverable. */
+#if defined(zLib)
+            if (layout->gzipFile)
+              gzseek(gzfp, 0L, SEEK_END);
+            else
 #endif
+            if (layout->lzmaFile)
+              lzma_seek(lzmafp, 0L, SEEK_END);
+            else
+              fseek(fp, 0L, SEEK_END);
+            freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+            if (SDDS_dataset->autoRecover) {
+              SDDS_dataset->autoRecovered = 1;
+              SDDS_ClearErrors();
+              return SDDS_dataset->page_number;
+            }
+            SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
+            SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
+            return 0;
+          }
           lineCount++;
           bigBufferCopy = bigBuffer;
           bigBufferCopySize = strlen(bigBufferCopy);
@@ -1662,6 +1556,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         /* ran out of data for no_row_counts=1 */
         break;
       if (layout->data_mode.lines_per_row != 0 && lineCount != layout->data_mode.lines_per_row) {
+        char s[SDDS_MAXLINE];
         snprintf(s, sizeof(s), "Unable to read page--line layout error at line %" PRId64 " of page %" PRId32 " (SDDS_ReadAsciiPage)", j + 1, SDDS_dataset->page_number);
         SDDS_SetError(s);
         /* data ends prematurely, which is an error that may be recoverable */

@@ -1768,6 +1768,132 @@ int32_t SDDS_HasWhitespace(char *string) {
   return (0);
 }
 
+static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dataLine);
+
+enum lineStream { LINE_FILE, LINE_GZIP, LINE_LZMA };
+
+/** @brief Read a bounded piece of a physical line, distinguishing EOF from a read error.
+ *
+ * The gets functions append a NUL even if the input contains one. Initialize
+ * the unused space to nonzero bytes so a second NUL after a short, apparently
+ * unterminated string reliably distinguishes it from a valid final line.
+ * Bound each piece so this never clears an entire previously grown buffer.
+ */
+static int32_t readLinePiece(void *stream, enum lineStream type, char *s, int32_t size) {
+  char *line;
+  int32_t length;
+
+  memset(s, 1, size);
+#if defined(zLib)
+  if (type == LINE_GZIP) {
+    gzFile fp = (gzFile)stream;
+    /* zlib 1.3.2 can report Z_BUF_ERROR on a second read past clean EOF. */
+    line = gzeof(fp) ? NULL : gzgets(fp, s, size);
+    if (!line) {
+      int status;
+      gzerror(fp, &status);
+      if (gzeof(fp) && status == Z_OK)
+        return -1;
+    }
+  } else
+#endif
+  if (type == LINE_LZMA) {
+    line = lzma_gets(s, size, (struct lzmafile *)stream);
+    if (!line && lzma_eof((struct lzmafile *)stream))
+      return -1;
+  } else {
+    FILE *fp = (FILE *)stream;
+    line = fgets(s, size, fp);
+    if (!line && feof(fp) && !ferror(fp))
+      return -1;
+  }
+  if (!line) {
+    SDDS_SetError("Unable to read SDDS input stream");
+    return 0;
+  }
+  length = (int32_t)strlen(s);
+  if (!length || (s[length - 1] != '\n' && memchr(s + length + 1, 0, size - length - 1))) {
+    SDDS_SetError("Embedded NUL in SDDS text input");
+    return 0;
+  }
+  return length;
+}
+
+/** @brief Skip entire comment lines and read one legacy header fragment or complete ASCII data line.
+ *
+ * Header callers supply a fixed-size buffer. ASCII data callers allow it to
+ * grow. Comments can span arbitrarily many pieces without growing the buffer.
+ * Return 1 for data, -1 for a clean end of input, and 0 for an error.
+ */
+static int32_t readTextLine(SDDS_DATASET *dataset, void *stream, enum lineStream type, char **buffer,
+                            int32_t *capacity, char skip, int dataLine, int64_t *offset) {
+  int32_t used = 0;
+  int comment = 0;
+
+  if (!stream || !buffer || !*buffer || !capacity || *capacity < 2) {
+    SDDS_SetError("Invalid SDDS line buffer or input stream");
+    return 0;
+  }
+  for (;;) {
+    int32_t size = *capacity - used;
+    int32_t length;
+    int newline;
+    char *piece = *buffer + used;
+
+    if (offset && type == LINE_FILE && !used && !comment)
+      *offset = ftell((FILE *)stream);
+    if (size > SDDS_MAXLINE)
+      size = SDDS_MAXLINE;
+    length = readLinePiece(stream, type, piece, size);
+    if (length == 0)
+      return 0;
+    if (length < 0) {
+      if (!used)
+        return -1;
+      /* A final line can end exactly at a piece boundary without a newline. */
+      (*buffer)[used] = 0;
+      break;
+    }
+    newline = piece[length - 1] == '\n';
+    if (comment || (!used && *piece == skip)) {
+      if (!comment && !dataLine && piece[1] == '#')
+        SDDS_ParseSpecialComments(dataset, piece + 2);
+      comment = !newline;
+      continue;
+    }
+    used += length;
+    if (newline || length < size - 1)
+      break;
+    if (used == *capacity - 1) {
+      char *larger;
+      if (!dataLine)
+        break;
+      if (*capacity > INT32_MAX / 2 || !(larger = SDDS_Realloc(*buffer, (size_t)*capacity * 2))) {
+        SDDS_SetError("Unable to enlarge SDDS ASCII line buffer");
+        return 0;
+      }
+      *buffer = larger;
+      *capacity *= 2;
+    }
+  }
+  cutOutComments(dataset, *buffer, skip, dataLine);
+  return 1;
+}
+
+/** @brief Read one complete ASCII data line and optionally record its uncompressed starting offset.
+ * @return 1 for a line, -1 for clean EOF, or 0 for an input error.
+ */
+int32_t SDDS_ReadAsciiLine(SDDS_DATASET *dataset, char **buffer, int32_t *capacity, int64_t *offset) {
+  SDDS_LAYOUT *layout = &dataset->layout;
+#if defined(zLib)
+  if (layout->gzipFile)
+    return readTextLine(dataset, layout->gzfp, LINE_GZIP, buffer, capacity, '!', 1, offset);
+#endif
+  if (layout->lzmaFile)
+    return readTextLine(dataset, layout->lzmafp, LINE_LZMA, buffer, capacity, '!', 1, offset);
+  return readTextLine(dataset, layout->fp, LINE_FILE, buffer, capacity, '!', 1, offset);
+}
+
 /**
  * @brief Reads a line from a file while skipping comment lines.
  *
@@ -1787,18 +1913,8 @@ int32_t SDDS_HasWhitespace(char *string) {
  * @see SDDS_ParseSpecialComments
  */
 char *fgetsSkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, FILE *fp, char skip_char /* ignore lines that begin with this character */) {
-  while (fgets(s, slen, fp)) {
-    if (s[0] != skip_char) {
-      SDDS_CutOutComments(SDDS_dataset, s, skip_char);
-      return (s);
-    } else if (s[1] == '#') {
-      SDDS_ParseSpecialComments(SDDS_dataset, s + 2);
-    }
-  }
-  return (NULL);
+  return readTextLine(SDDS_dataset, fp, LINE_FILE, &s, &slen, skip_char, 0, NULL) == 1 ? s : NULL;
 }
-
-static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dataLine);
 
 /**
  * @brief Reads a line from a file with dynamic buffer resizing while skipping comment lines.
@@ -1820,30 +1936,7 @@ static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dat
  * @see SDDS_Realloc
  */
 char *fgetsSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *slen, FILE *fp, char skip_char /* ignore lines that begin with this character */) {
-  int32_t spaceLeft, length, newLine;
-  char *sInsert, *fgetsReturn;
-
-  sInsert = *s;
-  spaceLeft = *slen;
-  newLine = 1;
-  while ((fgetsReturn = fgets(sInsert, spaceLeft, fp))) {
-    if (newLine && sInsert[0] == '!')
-      continue;
-    length = strlen(sInsert);
-    if (sInsert[length - 1] != '\n' && !feof(fp)) {
-      /* buffer wasn't long enough to get the whole line.  Resize and add more data. */
-      spaceLeft = *slen;
-      *slen = *slen * 2;
-      *s = SDDS_Realloc(*s, sizeof(**s) * *slen);
-      sInsert = *s + strlen(*s);
-      newLine = 0;
-    } else
-      break;
-  }
-  if (!fgetsReturn)
-    return NULL;
-  cutOutComments(SDDS_dataset, *s, skip_char, 1);
-  return (*s);
+  return readTextLine(SDDS_dataset, fp, LINE_FILE, s, slen, skip_char, 1, NULL) == 1 ? *s : NULL;
 }
 
 /**
@@ -1866,15 +1959,7 @@ char *fgetsSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *sle
  * @see lzma_gets
  */
 char *fgetsLZMASkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, struct lzmafile *lzmafp, char skip_char /* ignore lines that begin with this character */) {
-  while (lzma_gets(s, slen, lzmafp)) {
-    if (s[0] != skip_char) {
-      SDDS_CutOutComments(SDDS_dataset, s, skip_char);
-      return (s);
-    } else if (s[1] == '#') {
-      SDDS_ParseSpecialComments(SDDS_dataset, s + 2);
-    }
-  }
-  return (NULL);
+  return readTextLine(SDDS_dataset, lzmafp, LINE_LZMA, &s, &slen, skip_char, 0, NULL) == 1 ? s : NULL;
 }
 
 /**
@@ -1898,30 +1983,7 @@ char *fgetsLZMASkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, s
  * @see lzma_gets
  */
 char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *slen, struct lzmafile *lzmafp, char skip_char /* ignore lines that begin with this character */) {
-  int32_t spaceLeft, length, newLine;
-  char *sInsert, *fgetsReturn;
-
-  sInsert = *s;
-  spaceLeft = *slen;
-  newLine = 1;
-  while ((fgetsReturn = lzma_gets(sInsert, spaceLeft, lzmafp))) {
-    if (newLine && sInsert[0] == '!')
-      continue;
-    length = strlen(sInsert);
-    if (sInsert[length - 1] != '\n' && !lzma_eof(lzmafp)) {
-      /* buffer wasn't long enough to get the whole line.  Resize and add more data. */
-      spaceLeft = *slen;
-      *slen = *slen * 2;
-      *s = SDDS_Realloc(*s, sizeof(**s) * *slen);
-      sInsert = *s + strlen(*s);
-      newLine = 0;
-    } else
-      break;
-  }
-  if (!fgetsReturn)
-    return NULL;
-  cutOutComments(SDDS_dataset, *s, skip_char, 1);
-  return (*s);
+  return readTextLine(SDDS_dataset, lzmafp, LINE_LZMA, s, slen, skip_char, 1, NULL) == 1 ? *s : NULL;
 }
 
 #if defined(zLib)
@@ -1945,17 +2007,7 @@ char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
  * @see gzgets
  */
 char *fgetsGZipSkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, gzFile gzfp, char skip_char /* ignore lines that begin with this character */) {
-  /* zlib 1.3.2 can report Z_BUF_ERROR on a second read past a clean EOF.
-   * Leave the original status intact for the caller's gzerror check. */
-  while (!gzeof(gzfp) && gzgets(gzfp, s, slen)) {
-    if (s[0] != skip_char) {
-      SDDS_CutOutComments(SDDS_dataset, s, skip_char);
-      return (s);
-    } else if (s[1] == '#') {
-      SDDS_ParseSpecialComments(SDDS_dataset, s + 2);
-    }
-  }
-  return (NULL);
+  return readTextLine(SDDS_dataset, gzfp, LINE_GZIP, &s, &slen, skip_char, 0, NULL) == 1 ? s : NULL;
 }
 
 /**
@@ -1979,30 +2031,7 @@ char *fgetsGZipSkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, g
  * @see gzgets
  */
 char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *slen, gzFile gzfp, char skip_char /* ignore lines that begin with this character */) {
-  int32_t spaceLeft, length, newLine;
-  char *sInsert, *fgetsReturn;
-
-  sInsert = *s;
-  spaceLeft = *slen;
-  newLine = 1;
-  while ((fgetsReturn = gzeof(gzfp) ? NULL : gzgets(gzfp, sInsert, spaceLeft))) {
-    if (newLine && sInsert[0] == '!')
-      continue;
-    length = strlen(sInsert);
-    if (sInsert[length - 1] != '\n' && !gzeof(gzfp)) {
-      /* buffer wasn't int32_t enough to get the whole line.  Resize and add more data. */
-      spaceLeft = *slen;
-      *slen = *slen * 2;
-      *s = SDDS_Realloc(*s, sizeof(**s) * *slen);
-      sInsert = *s + strlen(*s);
-      newLine = 0;
-    } else
-      break;
-  }
-  if (!fgetsReturn)
-    return NULL;
-  cutOutComments(SDDS_dataset, *s, skip_char, 1);
-  return (*s);
+  return readTextLine(SDDS_dataset, gzfp, LINE_GZIP, s, slen, skip_char, 1, NULL) == 1 ? *s : NULL;
 }
 #endif
 
@@ -2046,7 +2075,7 @@ static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dat
   int32_t length, hasNewline;
   char *s0;
 
-  if (!cc || !s)
+  if (!cc || !s || !*s)
     return;
 
   hasNewline = 0;
@@ -2063,7 +2092,14 @@ static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dat
   }
   s0 = s;
   while (*s) {
-    if ((*s == '"') && (s == s0 || *(s - 1) != '\\')) {
+    /* Skip complete data escapes. An even run of backslashes leaves the
+     * next ! or quote unescaped. Decode the surviving escapes only once,
+     * in SDDS_InterpretEscapes after tokenization. */
+    if (dataLine && *s == '\\' && (s[1] == '\\' || s[1] == '"' || s[1] == cc)) {
+      s += 2;
+      continue;
+    }
+    if (*s == '"' && (dataLine || s == s0 || *(s - 1) != '\\')) {
       if (dataLine)
         s = endOfQuotedToken(s);
       else
@@ -2075,9 +2111,10 @@ static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dat
       continue;
     }
     if (*s == cc) {
-      if (s != s0 && *(s - 1) == '\\')
+      if (!dataLine && s != s0 && *(s - 1) == '\\') {
         strcpy_ss(s - 1, s);
-      else {
+        continue; /* The next character has moved into the current position. */
+      } else {
         if (hasNewline) {
           *s = '\n';
           *(s + 1) = 0;
