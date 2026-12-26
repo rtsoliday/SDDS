@@ -240,6 +240,10 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
   if (SDDS_dataset->layout.gzipFile) {
     if (!SDDS_GZipReadLayout(SDDS_dataset, SDDS_dataset->layout.gzfp))
       return (0);
+    if (SDDS_dataset->layout.data_mode.mode == SDDS_BINARY && !SDDS_CheckBinaryGzip(&SDDS_dataset->layout)) {
+      closeGzipLayoutFile(SDDS_dataset, SDDS_dataset->layout.gzfp);
+      return 0;
+    }
   } else {
 #endif
     if (SDDS_dataset->layout.lzmaFile) {

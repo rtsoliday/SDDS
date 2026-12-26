@@ -129,6 +129,7 @@ extern int32_t SDDS_UpdateNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset, uint32
 extern int32_t SDDS_fseek(FILE *fp, int64_t offset, int32_t dir);
 #  if defined(zLib)
 extern gzFile SDDS_GZipOpenStream(FILE *fp, const char *mode);
+extern int32_t SDDS_CheckBinaryGzip(SDDS_LAYOUT *layout);
 extern int32_t SDDS_gzseek(gzFile gzfp, int64_t offset, int32_t dir);
 #  endif
 

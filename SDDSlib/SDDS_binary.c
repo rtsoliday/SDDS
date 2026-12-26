@@ -23,6 +23,7 @@
 #include "mdb_thread.h"
 #include <string.h>
 #include <errno.h>
+#include <sys/stat.h>
 
 #undef DEBUG
 
@@ -282,6 +283,99 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
 }
 
 #if defined(zLib)
+/** @brief Verify complete gzip members on zlib 1.3.2.
+ *
+ * That release can report Z_OK at an incomplete member and Z_BUF_ERROR
+ * after a complete one. Check regular binary files once at open, while
+ * the caller's filename encoding is active. Preserve transparent input
+ * and nonseekable streams without reopening them.
+ */
+int32_t SDDS_CheckBinaryGzip(SDDS_LAYOUT *layout) {
+  FILE *fp;
+  unsigned char input[16384], output[32768];
+  z_stream stream = {0};
+  int status = Z_OK, valid = 0;
+  size_t count;
+
+  if (strcmp(zlibVersion(), "1.3.2") != 0 || !layout->filename ||
+      gzdirect(layout->gzfp) || gzoffset(layout->gzfp) < 0)
+    return 1;
+#  if !defined(_WIN32)
+  {
+    struct stat info;
+    if (stat(layout->filename, &info) == 0 && !S_ISREG(info.st_mode))
+      return 1;
+  }
+#  endif
+  if (!(fp = SDDS_OpenFile(layout->filename, "rb"))) {
+    SDDS_SetError("Unable to reopen binary gzip file for validation");
+    return 0;
+  }
+  if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK) {
+    fclose(fp);
+    SDDS_SetError("Unable to initialize binary gzip validation");
+    return 0;
+  }
+  while ((count = fread(input, 1, sizeof(input), fp))) {
+    stream.next_in = input;
+    stream.avail_in = (uInt)count;
+    while (stream.avail_in) {
+      if (status == Z_STREAM_END) {
+        /* Concatenated members can share an input buffer. */
+        if (inflateReset(&stream) != Z_OK)
+          goto done;
+      }
+      stream.next_out = output;
+      stream.avail_out = sizeof(output);
+      status = inflate(&stream, Z_NO_FLUSH);
+      if (status != Z_OK && status != Z_STREAM_END)
+        goto done;
+    }
+  }
+  valid = !ferror(fp) && status == Z_STREAM_END;
+done:
+  inflateEnd(&stream);
+  fclose(fp);
+  if (!valid)
+    SDDS_SetError("Unable to read binary gzip stream--truncated or corrupt data");
+  return valid;
+}
+
+/** @brief Check for an incomplete gzip member even when gzread returned data. */
+static int32_t gzipReadFailed(gzFile gzfp) {
+  int status;
+  gzerror(gzfp, &status);
+  return status != Z_OK;
+}
+
+/** @brief Verify a clean gzip EOF even at an exact output buffer boundary. */
+static int32_t readGzipBytes(gzFile gzfp, void *data, unsigned int size) {
+  int32_t n;
+  /* Preserve errors from header reads and from partially filled buffers. */
+  if (gzipReadFailed(gzfp))
+    goto failed;
+  n = gzeof(gzfp) ? 0 : gzread(gzfp, data, size);
+  if (n < 0 || gzipReadFailed(gzfp))
+    goto failed;
+  if (!n && gzeof(gzfp) && strcmp(zlibVersion(), "1.3.2") != 0) {
+    /* Older zlib versions see physical EOF just as the last output byte
+     * fills the buffer, without checking that inflate reached the trailer.
+     * Only clear a clean EOF. Retrying then asks the decoder to finish the
+     * member instead of returning the cached end-of-file indication.
+     * zlib 1.3.2 is checked separately at open. It reports Z_BUF_ERROR
+     * on another read after clean EOF. A host application can supply
+     * a different zlib version than the library's build headers. */
+    gzclearerr(gzfp);
+    n = gzread(gzfp, data, size);
+    if (n < 0 || gzipReadFailed(gzfp))
+      goto failed;
+  }
+  return n;
+failed:
+  SDDS_SetError("Unable to read binary gzip stream--truncated or corrupt data");
+  return 0;
+}
+
 /**
  * Reads data from a GZIP-compressed file into a buffer, optimizing performance with buffering.
  *
@@ -335,10 +429,10 @@ int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDD
       if (!target)
         return !gzseek(gzfp, bytesNeeded, SEEK_CUR);
       else
-        return gzread(gzfp, (char *)target + offset, bytesNeeded) == bytesNeeded;
+        return readGzipBytes(gzfp, (char *)target + offset, bytesNeeded) == bytesNeeded;
     }
 
-    if ((fBuffer->bytesLeft = gzread(gzfp, fBuffer->data, fBuffer->bufferSize)) < bytesNeeded)
+    if ((fBuffer->bytesLeft = readGzipBytes(gzfp, fBuffer->data, fBuffer->bufferSize)) < bytesNeeded)
       return 0;
     if (target)
       memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
@@ -2135,9 +2229,7 @@ static int32_t readBinaryRowCount(SDDS_DATASET *dataset, int64_t *rows, int32_t 
     int atEnd;
 #if defined(zLib)
     if (layout->gzipFile) {
-      int status;
-      gzerror(layout->gzfp, &status);
-      atEnd = gzeof(layout->gzfp) && status == Z_OK;
+      atEnd = gzeof(layout->gzfp) && !gzipReadFailed(layout->gzfp);
     } else
 #endif
     if (layout->lzmaFile)
@@ -2804,6 +2896,10 @@ static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, i
   return 1;
 
 failed:
+#if defined(zLib)
+  if (input.gzfp && gzipReadFailed(input.gzfp) && invalidData)
+    *invalidData = 1;
+#endif
   return 0;
 }
 

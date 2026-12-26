@@ -5,6 +5,7 @@ import lzma
 import math
 import struct
 import subprocess
+import zlib
 
 import pytest
 
@@ -27,9 +28,11 @@ def run(tool, *args, check=True):
   return result
 
 
-def corrupted(source, message=None):
+def corrupted(source, message=None, gzip_error=False):
   result = run("sddscheck", source, "-failOnError", "-printErrors", check=False)
-  assert result.returncode == 1 and result.stdout.strip() == "corrupted", result
+  # zlib 1.3.2 requires checking the stream at open, before reading pages.
+  statuses = ("badHeader", "corrupted") if gzip_error else ("corrupted",)
+  assert result.returncode == 1 and result.stdout.strip() in statuses, result
   if message:
     assert message in result.stderr
 
@@ -111,6 +114,55 @@ def test_discarded_binary_string_with_nul(tmp_path, suffix, compress, endian, or
   source.write_bytes(compress(wire))
   result = run("sddscombine", source, output, "-sparse=2", check=False)
   assert result.returncode != 0 and "Embedded NUL" in result.stderr, result
+
+
+@pytest.mark.parametrize("rows", [(1,), (65535,), (32767, 32767)])
+def test_binary_gzip_termination(tmp_path, rows):
+  """The complete page data may exactly fill a 262144-byte read buffer."""
+  source = tmp_path / "pages.sdds.gz"
+  header = b"SDDS1\n&column name=x,type=long &end\n&data mode=binary,endian=little &end\n"
+  payload = b"".join(struct.pack("<i", n) + struct.pack("<i", 3) * n for n in rows)
+  last = struct.pack("<iii", 2, 4, 5)
+  encoder = zlib.compressobj(wbits=31)
+  prefix = encoder.compress(header + payload) + encoder.flush(zlib.Z_SYNC_FLUSH)
+  full = prefix + encoder.compress(last) + encoder.flush()
+  for data in (full, gzip.compress(header + payload), gzip.compress(header + payload) + gzip.compress(last)):
+    source.write_bytes(data)
+    run("sddscheck", source, "-failOnError")
+  for data in (prefix, full[:-1], full[:-8] + bytes(8)):
+    source.write_bytes(data)
+    corrupted(source, gzip_error=True)
+
+
+def test_gzip_fixed_row_recovery_and_partial_counts(tmp_path):
+  source = tmp_path / "fixed.sdds.gz"
+  header = (b"SDDS1\n&column name=x,type=long &end\n"
+            b"&data mode=binary,endian=little,fixed_row_count=1 &end\n")
+  source.write_bytes(gzip.compress(header))
+  run("sddscheck", source, "-failOnError")
+  partial = gzip.compress(header + struct.pack("<ii", 2, 42))
+  source.write_bytes(partial)
+  assert run("sdds2stream", source, "-column=x").stdout.split() == ["42"]
+  source.write_bytes(partial[:-1])
+  corrupted(source, gzip_error=True)
+  for count in (b"\1", b"\1\0\0", struct.pack("<i", -(1 << 31)) + bytes(7)):
+    source.write_bytes(gzip.compress(header + count))
+    corrupted(source)
+
+
+def test_transparent_gzip_and_member_errors(tmp_path):
+  source = tmp_path / "members.sdds.gz"
+  header = b"SDDS1\n&column name=x,type=long &end\n&data mode=binary,endian=little &end\n"
+  page = struct.pack("<ii", 1, 42)
+  # gzopen also accepts a plain SDDS file carrying a .gz suffix.
+  source.write_bytes(header + page)
+  assert run("sdds2stream", source, "-column=x").stdout.split() == ["42"]
+  first, last = gzip.compress(header + page), gzip.compress(page)
+  source.write_bytes(first + last)
+  assert run("sdds2stream", source, "-column=x").stdout.split() == ["42", "42"]
+  for data in (first[:-8] + bytes(8) + last, first + last[:-1], first + last[:-8] + bytes(8)):
+    source.write_bytes(data)
+    corrupted(source, gzip_error=True)
 
 
 @pytest.mark.parametrize("endian,order", ORDERS)
