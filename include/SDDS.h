@@ -522,6 +522,10 @@ extern "C" {
   epicsShareFuncSDDS extern int32_t SDDS_SetDefaultIOBufferSize(int32_t bufferSize);
 
   /* prototypes for routines to read and use SDDS files  */
+#if defined(_WIN32)
+  /* Opt into UTF-8 filenames on this thread. Returns the previous setting. */
+  epicsShareFuncSDDS extern int32_t SDDS_SetUTF8Filenames(int32_t enabled);
+#endif
   epicsShareFuncSDDS extern int32_t SDDS_InitializeInputFromSearchPath(SDDS_DATASET *SDDSin, char *file);
   epicsShareFuncSDDS extern int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename);
   epicsShareFuncSDDS extern int32_t SDDS_ReadLayout(SDDS_DATASET *SDDS_dataset, FILE *fp);

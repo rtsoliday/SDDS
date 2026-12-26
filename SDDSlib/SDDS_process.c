@@ -877,7 +877,7 @@ FILE *SDDS1_ProcessIncludeCommand(SDDS_DATASET *SDDS_dataset, char *s) {
     SDDS_SetError("Problem parsing include namelist");
     goto cleanup;
   }
-  if (!filename || !(fp = fopen(filename, "r")))
+  if (!filename || !(fp = SDDS_OpenFile(filename, "r")))
     SDDS_SetError("Unable to process include command--invalid/nonexistent file (SDDS1_ProcessIncludeCommand)");
 cleanup:
   freeParsedNamelistStrings(&filename, SDDS_IncludeFieldInformation, SDDS_INCLUDE_FIELDS);

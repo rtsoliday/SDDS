@@ -46,6 +46,7 @@
 #include "mdb.h"
 #include "mdb_thread.h"
 #include "SDDS.h"
+#include "SDDS_internal.h"
 
 #if LZMA_VERSION <= UINT32_C(49990030)
 #  define LZMA_EASY_ENCODER(a, b) lzma_easy_encoder_single(a, b)
@@ -93,7 +94,7 @@ void *lzma_open(const char *path, const char *mode) {
   struct lzmafile *lf = malloc(sizeof(struct lzmafile));
   if (!lf)
     return NULL;
-  lf->fp = fopen(path, mode);
+  lf->fp = SDDS_OpenFile(path, mode);
   if (!lf->fp) {
     free(lf);
     return NULL;

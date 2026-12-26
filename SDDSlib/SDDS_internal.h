@@ -91,6 +91,12 @@ int32_t SDDS_MPI_BroadcastStrings(MPI_DATASET *MPI_dataset, char **strings, int6
 #if !defined(_SDDS_internal_)
 #  define _SDDS_internal_ 1
 
+#  if defined(_WIN32)
+FILE *SDDS_OpenFile(const char *filename, const char *mode);
+#  else
+#    define SDDS_OpenFile fopen
+#  endif
+
 void *lzma_open(const char *path, const char *mode);
 int lzma_close(struct lzmafile *file);
 long lzma_read(struct lzmafile *file, void *buf, size_t count);

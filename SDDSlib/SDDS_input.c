@@ -38,6 +38,88 @@
 
 #define DEBUG 0
 
+#if defined(_WIN32)
+static MDB_THREAD_LOCAL int32_t utf8Filenames;
+
+/**
+ * @brief Select UTF-8 filenames for this thread and return the previous setting.
+ *
+ * The default preserves the Windows runtime's narrow filenames for existing
+ * applications. Callers passing UTF-8 can restore the setting after opening
+ * their streams without changing the process locale.
+ */
+int32_t SDDS_SetUTF8Filenames(int32_t enabled) {
+  int32_t previous = utf8Filenames;
+  utf8Filenames = enabled != 0;
+  return previous;
+}
+
+/** @brief Keep the legacy file and unpacking paths for ASCII filenames. */
+static int needsWideFilename(const char *filename) {
+  if (utf8Filenames) {
+    while (*filename) {
+      if ((unsigned char)*filename++ >= 0x80)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+/** @brief Convert a UTF-8 name without falling back to a different ANSI path. */
+static wchar_t *wideFilename(const char *filename) {
+  int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, NULL, 0);
+  wchar_t *wide;
+  if (!count || !(wide = malloc((size_t)count * sizeof(*wide))))
+    return NULL;
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wide, count)) {
+    free(wide);
+    return NULL;
+  }
+  return wide;
+}
+
+/** @brief Open a stream in the filename encoding selected for the caller. */
+FILE *SDDS_OpenFile(const char *filename, const char *mode) {
+  FILE *fp;
+  wchar_t *path, wideMode[8];
+  if (!needsWideFilename(filename))
+    return fopen(filename, mode);
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wideMode, 8) ||
+      !(path = wideFilename(filename)))
+    return NULL;
+  fp = _wfopen(path, wideMode);
+  free(path);
+  return fp;
+}
+#endif
+
+/** @brief Open ordinary input, retaining legacy unpacking for narrow names. */
+static FILE *openInputFile(char *filename, short *popenUsed) {
+#if defined(_WIN32)
+  if (needsWideFilename(filename))
+    return SDDS_OpenFile(filename, FOPEN_READ_MODE);
+#endif
+  return UnpackFopen(filename, UNPACK_REQUIRE_SDDS | UNPACK_USE_PIPE, popenUsed, NULL);
+}
+
+#if defined(zLib)
+/** @brief Open gzip input with the same filename encoding as ordinary files. */
+static gzFile openGzipInput(const char *filename) {
+#  if defined(_WIN32)
+  if (needsWideFilename(filename)) {
+    wchar_t *path = wideFilename(filename);
+    gzFile fp;
+    if (!path)
+      return NULL;
+    fp = gzopen_w(path, "rb");
+    free(path);
+    return fp;
+  }
+#  endif
+  return gzopen(filename, "rb");
+}
+#endif
+
 /** Close a top-level layout stream and clear its handle for safe failure cleanup.
  * Recursive include streams are owned and closed by the including reader.
  * Process pipes must also wait for their child through pclose.
@@ -134,7 +216,7 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
         }
         SDDS_dataset->layout.fp = SDDS_dataset->layout.lzmafp->fp;
       } else {
-        if (!(SDDS_dataset->layout.fp = UnpackFopen(filename, UNPACK_REQUIRE_SDDS | UNPACK_USE_PIPE, &SDDS_dataset->layout.popenUsed, NULL))) {
+        if (!(SDDS_dataset->layout.fp = openInputFile(filename, &SDDS_dataset->layout.popenUsed))) {
           snprintf(s, sizeof(s), "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
           SDDS_SetError(s);
           return (0);
@@ -143,7 +225,7 @@ int32_t SDDS_InitializeInput(SDDS_DATASET *SDDS_dataset, char *filename) {
 #if defined(zLib)
     } else {
       SDDS_dataset->layout.gzipFile = 1;
-      if (!(SDDS_dataset->layout.gzfp = gzopen(filename, "rb"))) {
+      if (!(SDDS_dataset->layout.gzfp = openGzipInput(filename))) {
         snprintf(s, sizeof(s), "Unable to open file \"%s\" for reading (SDDS_InitializeInput)", filename);
         SDDS_SetError(s);
         return (0);
@@ -221,7 +303,7 @@ int32_t SDDS_InitializeHeaderlessInput(SDDS_DATASET *SDDS_dataset, char *filenam
   }
   SDDS_dataset->layout.gzipFile = SDDS_dataset->layout.lzmaFile = 0;
   SDDS_dataset->layout.depth = SDDS_dataset->layout.data_command_seen = SDDS_dataset->layout.commentFlags = SDDS_dataset->deferSavingLayout = 0;
-  if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_READ_MODE))) {
+  if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(filename, FOPEN_READ_MODE))) {
     SDDS_SetError("Unable to open file (SDDS_InitializeInput)");
     return (0);
   }

@@ -165,7 +165,7 @@ int32_t SDDS_ReconnectFile(SDDS_DATASET *SDDS_dataset) {
     SDDS_SetError("Can't reconnect file.  Not disconnected or missing filename. (SDDS_ReconnectFile)");
     return 0;
   }
-  if (!(SDDS_dataset->layout.fp = fopen(SDDS_dataset->layout.filename, FOPEN_READ_AND_WRITE_MODE))) {
+  if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(SDDS_dataset->layout.filename, FOPEN_READ_AND_WRITE_MODE))) {
     char s[1024];
     snprintf(s, sizeof(s), "Unable to open file %s (SDDS_ReconnectFile)", SDDS_dataset->layout.filename);
     SDDS_SetError(s);
@@ -270,7 +270,7 @@ int32_t SDDS_ReconnectInputFile(SDDS_DATASET *SDDS_dataset, long position) {
     SDDS_SetError("Can't reconnect file.  Not disconnected or missing filename. (SDDS_ReconnectInputFile)");
     return 0;
   }
-  if (!(SDDS_dataset->layout.fp = fopen(SDDS_dataset->layout.filename, FOPEN_READ_MODE))) {
+  if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(SDDS_dataset->layout.filename, FOPEN_READ_MODE))) {
     char s[1024];
     snprintf(s, sizeof(s), "Unable to open file %s (SDDS_ReconnectInputFile)", SDDS_dataset->layout.filename);
     SDDS_SetError(s);
@@ -358,7 +358,7 @@ int32_t SDDS_InitializeAppend(SDDS_DATASET *SDDS_dataset, const char *filename) 
       SDDS_SetError(s);
       return 0;
     }
-    if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_READ_AND_WRITE_MODE))) {
+    if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(filename, FOPEN_READ_AND_WRITE_MODE))) {
       snprintf(s, sizeof(s), "Unable to open file %s for appending (SDDS_InitializeAppend)", filename);
       SDDS_SetError(s);
       return 0;
@@ -470,7 +470,7 @@ int32_t SDDS_InitializeAppendToPage(SDDS_DATASET *SDDS_dataset, const char *file
       SDDS_SetError(s);
       return 0;
     }
-    if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_READ_AND_WRITE_MODE))) {
+    if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(filename, FOPEN_READ_AND_WRITE_MODE))) {
       snprintf(s, sizeof(s), "Unable to open file %s for appending (SDDS_InitializeAppendToPage)", filename);
       SDDS_SetError(s);
       return 0;
@@ -695,7 +695,7 @@ int32_t SDDS_InitializeOutput(SDDS_DATASET *SDDS_dataset, int32_t data_mode, int
       }
       SDDS_dataset->layout.fp = SDDS_dataset->layout.lzmafp->fp;
     } else {
-      if (!(SDDS_dataset->layout.fp = fopen(filename, FOPEN_WRITE_MODE))) {
+      if (!(SDDS_dataset->layout.fp = SDDS_OpenFile(filename, FOPEN_WRITE_MODE))) {
         snprintf(s, sizeof(s), "Unable to open file %s for writing (SDDS_InitializeOutput)", filename);
         SDDS_SetError(s);
         return 0;

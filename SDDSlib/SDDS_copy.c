@@ -92,7 +92,7 @@ int32_t SDDS_InitializeCopy(SDDS_DATASET *SDDS_target, SDDS_DATASET *SDDS_source
       }
       SDDS_target->layout.fp = SDDS_target->layout.lzmafp->fp;
     } else {
-      if (!filemode || !(SDDS_target->layout.fp = fopen(filename, filemode))) {
+      if (!filemode || !(SDDS_target->layout.fp = SDDS_OpenFile(filename, filemode))) {
         snprintf(s, sizeof(s), "Unable to open file %s (SDDS_InitializeCopy)", filename);
         SDDS_SetError(s);
         return (0);
