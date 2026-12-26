@@ -687,7 +687,7 @@ static int32_t legacyParameterHeaderFits(const PARAMETER_DEFINITION *d, const ch
   values[0] = d->symbol; values[1] = d->units; values[2] = d->description;
   length += legacyNamelistFieldLength("name", d->name);
   for (i = 0; i < 3; i++)
-    if (values[i] && !SDDS_StringIsBlank((char *)values[i])) length += legacyNamelistFieldLength(names[i], values[i]);
+    if (values[i] && *values[i]) length += legacyNamelistFieldLength(names[i], values[i]);
   length += legacyNamelistFieldLength("type", "string");
   length += legacyNamelistFieldLength("fixed_value", fixed);
   /* The legacy reader accepts a definition line of up to SDDS_MAXLINE bytes including its newline. */

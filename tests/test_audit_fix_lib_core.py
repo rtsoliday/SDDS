@@ -137,6 +137,17 @@ def test_fixed_enum_label_too_long_for_legacy_header_fails_cleanly(tmp_path):
   assert "too long" in result.stderr
 
 
+@pytest.mark.parametrize("field", ["symbol", "units", "description"])
+def test_fixed_enum_cast_counts_whitespace_metadata(tmp_path, field):
+  source = write(tmp_path / "fixed.sdds",
+                 f'SDDS6\n&parameter name=fixed, type=enum, enum_values="1:ON", '
+                 f'{field}="{" " * 1000}", fixed_value=1 &end\n&data mode=ascii &end\n')
+  result = run("sddscast", source, tmp_path / "string.sdds", "-cast=parameter,fixed,enum,string",
+               check=False)
+  assert result.returncode != 0
+  assert "too long" in result.stderr
+
+
 def test_sdds6_comment_inside_command_separates_tokens(tmp_path):
   source = write(tmp_path / "comment.sdds",
                  "SDDS6\n&column name=y! a comment\ntype=double &end\n"

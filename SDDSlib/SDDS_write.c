@@ -40,6 +40,11 @@ char *SDDS_BlankToNull(char *string) {
   return string;
 }
 
+/** @brief Omit absent or empty field metadata, preserving explicit whitespace. */
+static char *fieldMetadata(char *value) {
+  return value && *value ? value : NULL;
+}
+
 /**************************************************************************/
 /* This routine writes the protocol version of the file, and should       */
 /* never be changed!                                                      */
@@ -356,9 +361,9 @@ int32_t SDDS_WriteColumnDefinition(COLUMN_DEFINITION *column_definition, FILE *f
 
   fputs("&column ", fp);
   SDDS_PrintNamelistField(fp, "name", column_definition->name);
-  SDDS_PrintNamelistField(fp, "symbol", SDDS_BlankToNull(column_definition->symbol));
-  SDDS_PrintNamelistField(fp, "units", SDDS_BlankToNull(column_definition->units));
-  SDDS_PrintNamelistField(fp, "description", SDDS_BlankToNull(column_definition->description));
+  SDDS_PrintNamelistField(fp, "symbol", fieldMetadata(column_definition->symbol));
+  SDDS_PrintNamelistField(fp, "units", fieldMetadata(column_definition->units));
+  SDDS_PrintNamelistField(fp, "description", fieldMetadata(column_definition->description));
   SDDS_PrintNamelistField(fp, "format_string", SDDS_BlankToNull(column_definition->format_string));
   SDDS_PrintNamelistField(fp, "type", SDDS_type_name[column_definition->type - 1]);
   fputs(" &end\n", fp);
@@ -385,9 +390,9 @@ int32_t SDDS_LZMAWriteColumnDefinition(COLUMN_DEFINITION *column_definition, str
 
   lzma_puts("&column ", lzmafp);
   SDDS_LZMAPrintNamelistField(lzmafp, "name", column_definition->name);
-  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", SDDS_BlankToNull(column_definition->symbol));
-  SDDS_LZMAPrintNamelistField(lzmafp, "units", SDDS_BlankToNull(column_definition->units));
-  SDDS_LZMAPrintNamelistField(lzmafp, "description", SDDS_BlankToNull(column_definition->description));
+  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", fieldMetadata(column_definition->symbol));
+  SDDS_LZMAPrintNamelistField(lzmafp, "units", fieldMetadata(column_definition->units));
+  SDDS_LZMAPrintNamelistField(lzmafp, "description", fieldMetadata(column_definition->description));
   SDDS_LZMAPrintNamelistField(lzmafp, "format_string", SDDS_BlankToNull(column_definition->format_string));
   SDDS_LZMAPrintNamelistField(lzmafp, "type", SDDS_type_name[column_definition->type - 1]);
   lzma_puts(" &end\n", lzmafp);
@@ -415,9 +420,9 @@ int32_t SDDS_GZipWriteColumnDefinition(COLUMN_DEFINITION *column_definition, gzF
 
   gzputs(gzfp, "&column ");
   SDDS_GZipPrintNamelistField(gzfp, "name", column_definition->name);
-  SDDS_GZipPrintNamelistField(gzfp, "symbol", SDDS_BlankToNull(column_definition->symbol));
-  SDDS_GZipPrintNamelistField(gzfp, "units", SDDS_BlankToNull(column_definition->units));
-  SDDS_GZipPrintNamelistField(gzfp, "description", SDDS_BlankToNull(column_definition->description));
+  SDDS_GZipPrintNamelistField(gzfp, "symbol", fieldMetadata(column_definition->symbol));
+  SDDS_GZipPrintNamelistField(gzfp, "units", fieldMetadata(column_definition->units));
+  SDDS_GZipPrintNamelistField(gzfp, "description", fieldMetadata(column_definition->description));
   SDDS_GZipPrintNamelistField(gzfp, "format_string", SDDS_BlankToNull(column_definition->format_string));
   SDDS_GZipPrintNamelistField(gzfp, "type", SDDS_type_name[column_definition->type - 1]);
   gzputs(gzfp, " &end\n");
@@ -443,9 +448,9 @@ int32_t SDDS_WriteParameterDefinition(PARAMETER_DEFINITION *parameter_definition
     return SDDS6_WriteNamelist(fp, 0, "parameter", parameter_definition, SDDS_ParameterFieldInformation, SDDS_PARAMETER_FIELDS);
   fputs("&parameter ", fp);
   SDDS_PrintNamelistField(fp, "name", parameter_definition->name);
-  SDDS_PrintNamelistField(fp, "symbol", SDDS_BlankToNull(parameter_definition->symbol));
-  SDDS_PrintNamelistField(fp, "units", SDDS_BlankToNull(parameter_definition->units));
-  SDDS_PrintNamelistField(fp, "description", SDDS_BlankToNull(parameter_definition->description));
+  SDDS_PrintNamelistField(fp, "symbol", fieldMetadata(parameter_definition->symbol));
+  SDDS_PrintNamelistField(fp, "units", fieldMetadata(parameter_definition->units));
+  SDDS_PrintNamelistField(fp, "description", fieldMetadata(parameter_definition->description));
   SDDS_PrintNamelistField(fp, "format_string", SDDS_BlankToNull(parameter_definition->format_string));
   SDDS_PrintNamelistField(fp, "type", SDDS_type_name[parameter_definition->type - 1]);
   SDDS_PrintNamelistField(fp, "fixed_value", parameter_definition->fixed_value);
@@ -472,9 +477,9 @@ int32_t SDDS_LZMAWriteParameterDefinition(PARAMETER_DEFINITION *parameter_defini
     return SDDS6_WriteNamelist(lzmafp, 2, "parameter", parameter_definition, SDDS_ParameterFieldInformation, SDDS_PARAMETER_FIELDS);
   lzma_puts("&parameter ", lzmafp);
   SDDS_LZMAPrintNamelistField(lzmafp, "name", parameter_definition->name);
-  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", SDDS_BlankToNull(parameter_definition->symbol));
-  SDDS_LZMAPrintNamelistField(lzmafp, "units", SDDS_BlankToNull(parameter_definition->units));
-  SDDS_LZMAPrintNamelistField(lzmafp, "description", SDDS_BlankToNull(parameter_definition->description));
+  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", fieldMetadata(parameter_definition->symbol));
+  SDDS_LZMAPrintNamelistField(lzmafp, "units", fieldMetadata(parameter_definition->units));
+  SDDS_LZMAPrintNamelistField(lzmafp, "description", fieldMetadata(parameter_definition->description));
   SDDS_LZMAPrintNamelistField(lzmafp, "format_string", SDDS_BlankToNull(parameter_definition->format_string));
   SDDS_LZMAPrintNamelistField(lzmafp, "type", SDDS_type_name[parameter_definition->type - 1]);
   SDDS_LZMAPrintNamelistField(lzmafp, "fixed_value", parameter_definition->fixed_value);
@@ -502,9 +507,9 @@ int32_t SDDS_GZipWriteParameterDefinition(PARAMETER_DEFINITION *parameter_defini
     return SDDS6_WriteNamelist(gzfp, 1, "parameter", parameter_definition, SDDS_ParameterFieldInformation, SDDS_PARAMETER_FIELDS);
   gzputs(gzfp, "&parameter ");
   SDDS_GZipPrintNamelistField(gzfp, "name", parameter_definition->name);
-  SDDS_GZipPrintNamelistField(gzfp, "symbol", SDDS_BlankToNull(parameter_definition->symbol));
-  SDDS_GZipPrintNamelistField(gzfp, "units", SDDS_BlankToNull(parameter_definition->units));
-  SDDS_GZipPrintNamelistField(gzfp, "description", SDDS_BlankToNull(parameter_definition->description));
+  SDDS_GZipPrintNamelistField(gzfp, "symbol", fieldMetadata(parameter_definition->symbol));
+  SDDS_GZipPrintNamelistField(gzfp, "units", fieldMetadata(parameter_definition->units));
+  SDDS_GZipPrintNamelistField(gzfp, "description", fieldMetadata(parameter_definition->description));
   SDDS_GZipPrintNamelistField(gzfp, "format_string", SDDS_BlankToNull(parameter_definition->format_string));
   SDDS_GZipPrintNamelistField(gzfp, "type", SDDS_type_name[parameter_definition->type - 1]);
   SDDS_GZipPrintNamelistField(gzfp, "fixed_value", parameter_definition->fixed_value);
@@ -731,11 +736,11 @@ int32_t SDDS_WriteArrayDefinition(ARRAY_DEFINITION *array_definition, FILE *fp) 
 
   fputs("&array ", fp);
   SDDS_PrintNamelistField(fp, "name", array_definition->name);
-  SDDS_PrintNamelistField(fp, "symbol", SDDS_BlankToNull(array_definition->symbol));
-  SDDS_PrintNamelistField(fp, "units", SDDS_BlankToNull(array_definition->units));
-  SDDS_PrintNamelistField(fp, "description", SDDS_BlankToNull(array_definition->description));
+  SDDS_PrintNamelistField(fp, "symbol", fieldMetadata(array_definition->symbol));
+  SDDS_PrintNamelistField(fp, "units", fieldMetadata(array_definition->units));
+  SDDS_PrintNamelistField(fp, "description", fieldMetadata(array_definition->description));
   SDDS_PrintNamelistField(fp, "format_string", SDDS_BlankToNull(array_definition->format_string));
-  SDDS_PrintNamelistField(fp, "group_name", SDDS_BlankToNull(array_definition->group_name));
+  SDDS_PrintNamelistField(fp, "group_name", fieldMetadata(array_definition->group_name));
   SDDS_PrintNamelistField(fp, "type", SDDS_type_name[array_definition->type - 1]);
   if (array_definition->dimensions != 1) /* 1 is default */
     fprintf(fp, "dimensions=%" PRId32 ", ", array_definition->dimensions);
@@ -763,11 +768,11 @@ int32_t SDDS_LZMAWriteArrayDefinition(ARRAY_DEFINITION *array_definition, struct
 
   lzma_puts("&array ", lzmafp);
   SDDS_LZMAPrintNamelistField(lzmafp, "name", array_definition->name);
-  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", SDDS_BlankToNull(array_definition->symbol));
-  SDDS_LZMAPrintNamelistField(lzmafp, "units", SDDS_BlankToNull(array_definition->units));
-  SDDS_LZMAPrintNamelistField(lzmafp, "description", SDDS_BlankToNull(array_definition->description));
+  SDDS_LZMAPrintNamelistField(lzmafp, "symbol", fieldMetadata(array_definition->symbol));
+  SDDS_LZMAPrintNamelistField(lzmafp, "units", fieldMetadata(array_definition->units));
+  SDDS_LZMAPrintNamelistField(lzmafp, "description", fieldMetadata(array_definition->description));
   SDDS_LZMAPrintNamelistField(lzmafp, "format_string", SDDS_BlankToNull(array_definition->format_string));
-  SDDS_LZMAPrintNamelistField(lzmafp, "group_name", SDDS_BlankToNull(array_definition->group_name));
+  SDDS_LZMAPrintNamelistField(lzmafp, "group_name", fieldMetadata(array_definition->group_name));
   SDDS_LZMAPrintNamelistField(lzmafp, "type", SDDS_type_name[array_definition->type - 1]);
   if (array_definition->dimensions != 1) /* 1 is default */
     lzma_printf(lzmafp, "dimensions=%" PRId32 ", ", array_definition->dimensions);
@@ -796,11 +801,11 @@ int32_t SDDS_GZipWriteArrayDefinition(ARRAY_DEFINITION *array_definition, gzFile
 
   gzputs(gzfp, "&array ");
   SDDS_GZipPrintNamelistField(gzfp, "name", array_definition->name);
-  SDDS_GZipPrintNamelistField(gzfp, "symbol", SDDS_BlankToNull(array_definition->symbol));
-  SDDS_GZipPrintNamelistField(gzfp, "units", SDDS_BlankToNull(array_definition->units));
-  SDDS_GZipPrintNamelistField(gzfp, "description", SDDS_BlankToNull(array_definition->description));
+  SDDS_GZipPrintNamelistField(gzfp, "symbol", fieldMetadata(array_definition->symbol));
+  SDDS_GZipPrintNamelistField(gzfp, "units", fieldMetadata(array_definition->units));
+  SDDS_GZipPrintNamelistField(gzfp, "description", fieldMetadata(array_definition->description));
   SDDS_GZipPrintNamelistField(gzfp, "format_string", SDDS_BlankToNull(array_definition->format_string));
-  SDDS_GZipPrintNamelistField(gzfp, "group_name", SDDS_BlankToNull(array_definition->group_name));
+  SDDS_GZipPrintNamelistField(gzfp, "group_name", fieldMetadata(array_definition->group_name));
   SDDS_GZipPrintNamelistField(gzfp, "type", SDDS_type_name[array_definition->type - 1]);
   if (array_definition->dimensions != 1) /* 1 is default */
     gzprintf(gzfp, "dimensions=%" PRId32 ", ", array_definition->dimensions);

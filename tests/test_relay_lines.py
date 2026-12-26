@@ -49,3 +49,15 @@ def test_physical_nul_prevents_in_place_replacement(tmp_path, payload):
   result = subprocess.run([str(CONVERT), str(source), "-ascii"], capture_output=True)
   assert result.returncode != 0
   assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("extension", COMPRESS)
+def test_legacy_field_whitespace(tmp_path, extension):
+  source = tmp_path / "source.sdds"
+  output = tmp_path / ("output.sdds" + extension)
+  source.write_bytes(b'SDDS1\n&column name=x, type=long, description="   ", symbol="\t", units=" " &end\n'
+                     b'&data mode=ascii &end\n1\n12\n')
+  subprocess.run([str(CONVERT), str(source), str(output), "-binary"], capture_output=True, check=True)
+  data = {"": bytes, ".gz": gzip.decompress, ".xz": lzma.decompress}[extension](output.read_bytes())
+  for field in (b'description="   "', b'symbol="\t"', b'units=" "'):
+    assert field in data.split(b"&data", 1)[0]
