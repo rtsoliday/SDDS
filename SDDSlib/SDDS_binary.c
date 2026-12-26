@@ -40,11 +40,28 @@
 #  error "SDDS_VERSION does not match the version number of this file"
 #endif
 
+/* The same wire format is read through all three buffered stream types. */
+typedef struct {
+  SDDS_FILEBUFFER *buffer;
+  FILE *fp;
+  struct lzmafile *lzmafp;
+  gzFile gzfp;
+} BINARY_INPUT;
+
+static BINARY_INPUT binaryInput(SDDS_DATASET *dataset) {
+  SDDS_LAYOUT *layout = &dataset->layout;
+  BINARY_INPUT input = {&dataset->fBuffer, layout->fp, layout->lzmaFile ? layout->lzmafp : NULL,
+                        layout->gzipFile ? layout->gzfp : NULL};
+  return input;
+}
+
 double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder);
-static int32_t readFloat80Values(void *target, int64_t size, SDDS_FILEBUFFER *buffer, int32_t byteOrder,
-                                 FILE *fp, struct lzmafile *lzmafp, gzFile gzfp);
-static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
-static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum);
+static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder);
+static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidData, int32_t swap);
+
+static int32_t needsFloat80Conversion(int32_t type) {
+  return type == SDDS_LONGDOUBLE && sizeof(long double) == sizeof(double) && !getenv("SDDS_LONGDOUBLE_64BITS");
+}
 
 /** @brief Free the per-column sparse-statistics buffers of a page read. */
 static void freeStatisticsBuffers(void **statData, int64_t columns) {
@@ -145,8 +162,10 @@ int32_t SDDS_SetDefaultIOBufferSize(int32_t newValue) {
  * @return Returns 1 on success; returns 0 on error.
  */
 int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t type, int32_t byteOrder) {
-  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
-    return readFloat80Values(target, targetSize, fBuffer, byteOrder, fp, NULL, NULL);
+  if (needsFloat80Conversion(type)) {
+    BINARY_INPUT input = {fBuffer, fp, NULL, NULL};
+    return readFloat80Values(target, targetSize, &input, byteOrder);
+  }
   if (!fBuffer->bufferSize) {
     /* just read into users buffer or seek if no buffer given */
     if (!target)
@@ -222,8 +241,10 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
     SDDS_SetError("You must presently have a nonzero file buffer to use LZMA (reading/writing .lzma or .xz files)");
     return 0;
   }
-  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
-    return readFloat80Values(target, targetSize, fBuffer, byteOrder, NULL, lzmafp, NULL);
+  if (needsFloat80Conversion(type)) {
+    BINARY_INPUT input = {fBuffer, NULL, lzmafp, NULL};
+    return readFloat80Values(target, targetSize, &input, byteOrder);
+  }
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
     if (target)
       memcpy((char *)target, (char *)fBuffer->data, targetSize);
@@ -287,8 +308,10 @@ int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDD
     SDDS_SetError("You must presently have a nonzero file buffer to use zLib (reading/writing .gz files)");
     return 0;
   }
-  if (sizeof(long double) == sizeof(double) && type == SDDS_LONGDOUBLE && !getenv("SDDS_LONGDOUBLE_64BITS"))
-    return readFloat80Values(target, targetSize, fBuffer, byteOrder, NULL, NULL, gzfp);
+  if (needsFloat80Conversion(type)) {
+    BINARY_INPUT input = {fBuffer, NULL, NULL, gzfp};
+    return readFloat80Values(target, targetSize, &input, byteOrder);
+  }
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
     if (target)
       memcpy((char *)target, (char *)fBuffer->data, targetSize);
@@ -326,35 +349,34 @@ int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDD
 }
 #endif
 
+/** @brief Read wire bytes without bypassing read-ahead or decompression. */
+static int32_t readWireBytes(BINARY_INPUT *input, void *target, int64_t size) {
+#if defined(zLib)
+  if (input->gzfp)
+    return SDDS_GZipBufferedRead(target, size, input->gzfp, input->buffer, SDDS_CHARACTER, 0);
+#endif
+  if (input->lzmafp)
+    return SDDS_LZMABufferedRead(target, size, input->lzmafp, input->buffer, SDDS_CHARACTER, 0);
+  return SDDS_BufferedRead(target, size, input->fp, input->buffer, SDDS_CHARACTER, 0);
+}
+
 /** @brief Decode padded 80-bit values into consecutive native doubles.
  *
- * Read complete wire values through the byte readers, even when a value spans
- * two buffer fills. The caller supplies a destination size in native bytes.
+ * Read complete wire values even when a value spans two buffer fills.
+ * The caller supplies a destination size in native bytes.
  */
-static int32_t readFloat80Values(void *target, int64_t size, SDDS_FILEBUFFER *buffer, int32_t byteOrder,
-                                 FILE *fp, struct lzmafile *lzmafp, gzFile gzfp) {
+static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder) {
   unsigned char raw[64][16];
   int64_t remaining = size / (int64_t)sizeof(double);
   if (size < 0 || size % sizeof(double))
     return 0;
   while (remaining) {
     int64_t i, count = remaining < 64 ? remaining : 64;
-    int64_t bytes = count * sizeof(raw[0]);
-    int32_t ok;
-#if defined(zLib)
-    if (gzfp)
-      ok = SDDS_GZipBufferedRead(raw, bytes, gzfp, buffer, SDDS_CHARACTER, 0);
-    else
-#endif
-    if (lzmafp)
-      ok = SDDS_LZMABufferedRead(raw, bytes, lzmafp, buffer, SDDS_CHARACTER, 0);
-    else
-      ok = SDDS_BufferedRead(raw, bytes, fp, buffer, SDDS_CHARACTER, 0);
-    if (!ok)
+    if (!readWireBytes(input, raw, count * sizeof(raw[0])))
       return 0;
-    if (target) {
-      for (i = 0; i < count; i++) {
-        double value = makeFloat64FromFloat80(raw[i], byteOrder);
+    for (i = 0; i < count; i++) {
+      double value = makeFloat64FromFloat80(raw[i], byteOrder);
+      if (target) {
         memcpy(target, &value, sizeof(value));
         target = (char *)target + sizeof(value);
       }
@@ -2057,33 +2079,43 @@ int32_t SDDS_ReadBinaryPageLastRows(SDDS_DATASET *SDDS_dataset, int64_t last_row
   return SDDS_ReadBinaryPageDetailed(SDDS_dataset, 1, 0, last_rows, 0);
 }
 
-/** @brief Read uninterpreted bytes without bypassing read-ahead or decompression. */
-static int32_t readBinaryBytes(SDDS_DATASET *dataset, void *target, int64_t size) {
-  SDDS_LAYOUT *layout = &dataset->layout;
-#if defined(zLib)
-  if (layout->gzipFile)
-    return SDDS_GZipBufferedRead(target, size, layout->gzfp, &dataset->fBuffer, SDDS_CHARACTER, 0);
-#endif
-  if (layout->lzmaFile)
-    return SDDS_LZMABufferedRead(target, size, layout->lzmafp, &dataset->fBuffer, SDDS_CHARACTER, 0);
-  return SDDS_BufferedRead(target, size, layout->fp, &dataset->fBuffer, SDDS_CHARACTER, 0);
-}
-
-/** @brief Consume a discarded string without allocating it or seeking past EOF. */
-static int32_t skipBinaryString(SDDS_DATASET *dataset, int32_t swap) {
-  int32_t length;
-  char buffer[4096];
-  if (!readBinaryBytes(dataset, &length, sizeof(length)))
+/** @brief Read a length-prefixed string. Discarded rows use bounded storage
+ * and are checked for embedded NULs just like retained rows. */
+static int32_t readStringData(BINARY_INPUT *input, char **target, int32_t swap, int32_t *invalidData) {
+  int32_t length, remaining;
+  char scratch[4096], *text = NULL;
+  if (!readWireBytes(input, &length, sizeof(length)))
     return 0;
   if (swap)
     SDDS_SwapLong(&length);
-  if (length < 0)
+  if (length < 0) {
+    if (invalidData)
+      *invalidData = 1;
+    SDDS_SetError("Negative binary string length");
     return 0;
-  while (length) {
-    int32_t chunk = length < (int32_t)sizeof(buffer) ? length : (int32_t)sizeof(buffer);
-    if (!readBinaryBytes(dataset, buffer, chunk))
+  }
+  if (target && !(text = SDDS_Malloc((size_t)length + 1)))
+    return 0;
+  remaining = length;
+  while (remaining) {
+    int32_t chunk = !text && remaining > (int32_t)sizeof(scratch) ? (int32_t)sizeof(scratch) : remaining;
+    char *data = text ? text : scratch;
+    if (!readWireBytes(input, data, chunk)) {
+      free(text);
       return 0;
-    length -= chunk;
+    }
+    if (memchr(data, 0, chunk)) {
+      free(text);
+      if (invalidData)
+        *invalidData = 1;
+      SDDS_SetError("Embedded NUL in binary SDDS_STRING value");
+      return 0;
+    }
+    remaining -= chunk;
+  }
+  if (target) {
+    text[length] = 0;
+    *target = text;
   }
   return 1;
 }
@@ -2092,7 +2124,8 @@ static int32_t skipBinaryString(SDDS_DATASET *dataset, int32_t swap) {
 static int32_t readBinaryRowCount(SDDS_DATASET *dataset, int64_t *rows, int32_t swap) {
   SDDS_LAYOUT *layout = &dataset->layout;
   int32_t count;
-  if (!readBinaryBytes(dataset, &count, 1)) {
+  BINARY_INPUT input = binaryInput(dataset);
+  if (!readWireBytes(&input, &count, 1)) {
     int atEnd;
 #if defined(zLib)
     if (layout->gzipFile) {
@@ -2110,7 +2143,7 @@ static int32_t readBinaryRowCount(SDDS_DATASET *dataset, int64_t *rows, int32_t 
     SDDS_SetError("Unable to read binary page row count");
     return 0;
   }
-  if (!readBinaryBytes(dataset, (char *)&count + 1, sizeof(count) - 1)) {
+  if (!readWireBytes(&input, (char *)&count + 1, sizeof(count) - 1)) {
     SDDS_SetError("Incomplete binary page row count");
     return 0;
   }
@@ -2119,7 +2152,7 @@ static int32_t readBinaryRowCount(SDDS_DATASET *dataset, int64_t *rows, int32_t 
   if (count != INT32_MIN) {
     *rows = count;
   } else {
-    if (!readBinaryBytes(dataset, rows, sizeof(*rows))) {
+    if (!readWireBytes(&input, rows, sizeof(*rows))) {
       SDDS_SetError("Incomplete 64-bit binary page row count");
       return 0;
     }
@@ -2202,8 +2235,9 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
   SDDS_FILEBUFFER *fBuffer;
   void **statData = NULL;
   double statResult;
-  int32_t invalidEnum = 0, status;
-  int32_t (*readRow)(SDDS_DATASET *, int64_t, int32_t, int64_t, int32_t *) = swap ? readNonNativeBinaryRow : readBinaryRow;
+  /* Invalid values must never enable silent fixed-row recovery. The caller
+   * may still explicitly request the complete rows preceding the bad one. */
+  int32_t invalidData = 0, status;
 
   if (SDDS_dataset->autoRecovered)
     return -1;
@@ -2390,11 +2424,11 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
   }
   if ((sparse_interval <= 1) && (sparse_offset == 0)) {
     for (j = 0; j < n_rows; j++) {
-      if (!readRow(SDDS_dataset, j, 0, j, &invalidEnum)) {
+      if (!readBinaryRow(SDDS_dataset, j, 0, j, &invalidData, swap)) {
         SDDS_dataset->n_rows = j;
         if (swap)
           SDDS_SwapEndsColumnData(SDDS_dataset);
-        if (SDDS_dataset->autoRecover && !invalidEnum) {
+        if (SDDS_dataset->autoRecover && !invalidData) {
 #if defined(DEBUG)
           fprintf(stderr, "Doing auto-read recovery\n");
 #endif
@@ -2413,9 +2447,9 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
     return (SDDS_dataset->page_number);
   } else {
     for (j = 0; j < sparse_offset; j++) {
-      if (!readRow(SDDS_dataset, 0, 1, j, &invalidEnum)) {
+      if (!readBinaryRow(SDDS_dataset, 0, 1, j, &invalidData, swap)) {
         SDDS_dataset->n_rows = 0;
-        if (SDDS_dataset->autoRecover && !invalidEnum) {
+        if (SDDS_dataset->autoRecover && !invalidData) {
           SDDS_dataset->autoRecovered = 1;
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
@@ -2431,10 +2465,10 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
       if (!(statData = allocateStatisticsBuffers(&SDDS_dataset->layout, sparse_interval, n_rows)))
         return 0;
       for (j = k = 0; j < n_rows; j++) {
-        if (!readRow(SDDS_dataset, k, 0, j + sparse_offset, &invalidEnum)) {
+        if (!readBinaryRow(SDDS_dataset, k, 0, j + sparse_offset, &invalidData, swap)) {
           SDDS_dataset->n_rows = k;
           freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
-          if (SDDS_dataset->autoRecover && !invalidEnum) {
+          if (SDDS_dataset->autoRecover && !invalidData) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
             return (SDDS_dataset->page_number);
@@ -2491,11 +2525,11 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
       freeStatisticsBuffers(statData, SDDS_dataset->layout.n_columns);
     } else {
       for (j = k = 0; j < n_rows; j++) {
-        if (!readRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidEnum)) {
+        if (!readBinaryRow(SDDS_dataset, k, mod = j % sparse_interval, j + sparse_offset, &invalidData, swap)) {
           SDDS_dataset->n_rows = k;
           if (swap)
             SDDS_SwapEndsColumnData(SDDS_dataset);
-          if (SDDS_dataset->autoRecover && !invalidEnum) {
+          if (SDDS_dataset->autoRecover && !invalidData) {
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
             return (SDDS_dataset->page_number);
@@ -2612,6 +2646,16 @@ int32_t SDDS_GZipWriteBinaryString(char *string, gzFile gzfp, SDDS_FILEBUFFER *f
 }
 #endif
 
+/** @brief Public string readers return owned storage even when skipping. */
+static char *readBinaryString(BINARY_INPUT *input, int32_t skip, int32_t swap) {
+  char *result = NULL;
+  if (!readStringData(input, skip ? NULL : &result, swap, NULL))
+    return NULL;
+  if (skip && (result = SDDS_Malloc(1)))
+    *result = 0;
+  return result;
+}
+
 /**
  * @brief Reads a binary string from a file with buffering.
  *
@@ -2629,19 +2673,8 @@ int32_t SDDS_GZipWriteBinaryString(char *string, gzFile gzfp, SDDS_FILEBUFFER *f
  * @retval Non-NULL Pointer to the read string.
  */
 char *SDDS_ReadBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_BufferedRead(&length, sizeof(length), fp, fBuffer, SDDS_LONG, 0) || length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, fp, NULL, NULL};
+  return readBinaryString(&input, skip, 0);
 }
 
 /**
@@ -2661,19 +2694,8 @@ char *SDDS_ReadBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
  * @retval Non-NULL Pointer to the read string.
  */
 char *SDDS_ReadLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_LZMABufferedRead(&length, sizeof(length), lzmafp, fBuffer, SDDS_LONG, 0) || length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, NULL, lzmafp, NULL};
+  return readBinaryString(&input, skip, 0);
 }
 
 #if defined(zLib)
@@ -2694,19 +2716,8 @@ char *SDDS_ReadLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFER *fBuffe
  * @retval Non-NULL Pointer to the read string.
  */
 char *SDDS_ReadGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_GZipBufferedRead(&length, sizeof(length), gzfp, fBuffer, SDDS_LONG, 0) || length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, NULL, NULL, gzfp};
+  return readBinaryString(&input, skip, 0);
 }
 #endif
 
@@ -2718,10 +2729,10 @@ char *SDDS_ReadGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t s
  * @param row The row in memory that receives the code.
  * @param skip Nonzero to check the code without storing it.
  * @param fileRow The index of the row in the page, reported when the code is unmapped.
- * @param invalidEnum Set to 1 when the code is unmapped; may be NULL.
+ * @param invalidData Set to 1 when the code is unmapped; may be NULL.
  * @return 1 on success, 0 on a read failure or an unmapped code.
  */
-static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
+static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidData) {
   SDDS_LAYOUT *layout = &dataset->layout;
   int32_t raw, code, ok;
 #if defined(zLib)
@@ -2738,7 +2749,7 @@ static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, 
   if (dataset->swapByteOrder) SDDS_SwapLong(&code);
   if (!SDDS_ValidateEnumDataAt(layout->column_definition[column].enum_definition, &code, 1, fileRow)) {
     /* Corrupt data, not truncation: the page reader must not auto-recover from it. */
-    if (invalidEnum) *invalidEnum = 1;
+    if (invalidData) *invalidData = 1;
     SDDS_SetError("Invalid enum in binary column, including discarded rows");
     return 0;
   }
@@ -2746,135 +2757,48 @@ static int32_t readEnumCode(SDDS_DATASET *dataset, int64_t column, int64_t row, 
   return 1;
 }
 
-/**
- * @brief Reads one native binary row, reporting unmapped enum codes separately.
- *
- * @param SDDS_dataset The dataset being read.
- * @param row The row in memory that receives the values.
- * @param skip Nonzero to read and check the row without storing it.
- * @param fileRow The index of the row in the page, reported for an unmapped enum code.
- * @param invalidEnum Set to 1 when the row holds an unmapped enum code; may be NULL.
- * @return 1 on success, 0 on failure.
+/** @brief Read a row using the same validation for native and swapped data.
+ * Numeric values are swapped after the page is read. Only string lengths
+ * require swapping here. Invalid data must not trigger short-row recovery.
  */
-static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
-  int64_t i, type, size;
-  SDDS_LAYOUT *layout;
-#if defined(zLib)
-  gzFile gzfp;
-#endif
-  FILE *fp;
-  struct lzmafile *lzmafp;
-  SDDS_FILEBUFFER *fBuffer;
-
-  if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_ReadBinaryRow"))
-    return (0);
-  layout = &SDDS_dataset->layout;
-  fBuffer = &SDDS_dataset->fBuffer;
-
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = layout->gzfp;
-    for (i = 0; i < layout->n_columns; i++) {
-      if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-        continue;
-      type = layout->column_definition[i].type;
-      if (type == SDDS_ENUM) {
-        if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-        continue;
+static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidData, int32_t swap) {
+  int32_t i;
+  BINARY_INPUT input;
+  if (!SDDS_CheckDataset(dataset, swap ? "SDDS_ReadNonNativeBinaryRow" : "SDDS_ReadBinaryRow"))
+    return 0;
+  input = binaryInput(dataset);
+  for (i = 0; i < dataset->layout.n_columns; i++) {
+    COLUMN_DEFINITION *column = &dataset->layout.column_definition[i];
+    if (column->definition_mode & SDDS_WRITEONLY_DEFINITION)
+      continue;
+    if (column->type == SDDS_ENUM) {
+      if (!readEnumCode(dataset, i, row, skip, fileRow, invalidData))
+        goto failed;
+    } else if (column->type == SDDS_STRING) {
+      char **target = skip ? NULL : (char **)dataset->data[i] + row;
+      if (target) {
+        free(*target);
+        *target = NULL;
       }
-      if (type == SDDS_STRING) {
-        if (!skip) {
-          if (((char ***)SDDS_dataset->data)[i][row])
-            free((((char ***)SDDS_dataset->data)[i][row]));
-          if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadGZipBinaryString(gzfp, fBuffer, 0))) {
-            SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-            return (0);
-          }
-        } else {
-          if (!skipBinaryString(SDDS_dataset, 0)) {
-            SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-            return 0;
-          }
-        }
-      } else {
-        size = SDDS_type_size[type - 1];
-        if (!SDDS_GZipBufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, gzfp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-          SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadBinaryRow)");
-          return (0);
-        }
-      }
-    }
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = layout->lzmafp;
-      for (i = 0; i < layout->n_columns; i++) {
-        if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        type = layout->column_definition[i].type;
-        if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-          continue;
-        }
-        if (type == SDDS_STRING) {
-          if (!skip) {
-            if (((char ***)SDDS_dataset->data)[i][row])
-              free((((char ***)SDDS_dataset->data)[i][row]));
-            if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadLZMABinaryString(lzmafp, fBuffer, 0))) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-              return (0);
-            }
-          } else {
-            if (!skipBinaryString(SDDS_dataset, 0)) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-              return 0;
-            }
-          }
-        } else {
-          size = SDDS_type_size[type - 1];
-          if (!SDDS_LZMABufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, lzmafp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-            SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadBinaryRow)");
-            return (0);
-          }
-        }
+      if (!readStringData(&input, target, swap, invalidData)) {
+        SDDS_SetError("Unable to read row--failure reading string (SDDS_ReadBinaryRow)");
+        goto failed;
       }
     } else {
-      fp = layout->fp;
-      for (i = 0; i < layout->n_columns; i++) {
-        if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        type = layout->column_definition[i].type;
-        if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-          continue;
-        }
-        if (type == SDDS_STRING) {
-          if (!skip) {
-            if (((char ***)SDDS_dataset->data)[i][row])
-              free((((char ***)SDDS_dataset->data)[i][row]));
-            if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadBinaryString(fp, fBuffer, 0))) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-              return (0);
-            }
-          } else {
-            if (!skipBinaryString(SDDS_dataset, 0)) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadBinaryRows)");
-              return 0;
-            }
-          }
-        } else {
-          size = SDDS_type_size[type - 1];
-          if (!SDDS_BufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, fp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-            SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadBinaryRow)");
-            return (0);
-          }
-        }
+      int32_t size = SDDS_type_size[column->type - 1];
+      void *target = skip ? NULL : (char *)dataset->data[i] + row * size;
+      if (needsFloat80Conversion(column->type)
+            ? !readFloat80Values(target, size, &input, dataset->layout.byteOrderDeclared)
+            : !readWireBytes(&input, target, size)) {
+        SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadBinaryRow)");
+        goto failed;
       }
     }
-#if defined(zLib)
   }
-#endif
-  return (1);
+  return 1;
+
+failed:
+  return 0;
 }
 
 /**
@@ -2897,7 +2821,7 @@ static int32_t readBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t sk
  *       Ensure that the dataset is properly initialized and that memory is managed appropriately.
  */
 int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
-  return readBinaryRow(SDDS_dataset, row, skip, row, NULL);
+  return readBinaryRow(SDDS_dataset, row, skip, row, NULL, 0);
 }
 
 /**
@@ -2922,7 +2846,7 @@ int32_t SDDS_ReadBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip
  */
 int32_t SDDS_ReadNewBinaryRows(SDDS_DATASET *SDDS_dataset) {
   int64_t row, offset, newRows = 0;
-  int32_t rowsPresent32, invalidEnum = 0;
+  int32_t rowsPresent32, invalidData = 0;
   int64_t rowsPresent;
 
 #if SDDS_MPI_IO
@@ -2996,8 +2920,8 @@ int32_t SDDS_ReadNewBinaryRows(SDDS_DATASET *SDDS_dataset) {
   }
 
   for (row = SDDS_dataset->n_rows; row < rowsPresent; row++) {
-    if (!readBinaryRow(SDDS_dataset, row, 0, row, &invalidEnum)) {
-      if (SDDS_dataset->autoRecover && !invalidEnum) {
+    if (!readBinaryRow(SDDS_dataset, row, 0, row, &invalidData, 0)) {
+      if (SDDS_dataset->autoRecover && !invalidData) {
         row--;
         SDDS_dataset->autoRecovered = 1;
         SDDS_ClearErrors();
@@ -4653,137 +4577,6 @@ int32_t SDDS_ReadNonNativeBinaryArrays(SDDS_DATASET *SDDS_dataset) {
 }
 
 /**
- * @brief Reads one non-native binary row, reporting unmapped enum codes separately.
- *
- * @param SDDS_dataset The dataset being read.
- * @param row The row in memory that receives the values.
- * @param skip Nonzero to read and check the row without storing it.
- * @param fileRow The index of the row in the page, reported for an unmapped enum code.
- * @param invalidEnum Set to 1 when the row holds an unmapped enum code; may be NULL.
- * @return 1 on success, 0 on failure.
- */
-static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidEnum) {
-  int64_t i, type, size;
-  SDDS_LAYOUT *layout;
-#if defined(zLib)
-  gzFile gzfp;
-#endif
-  FILE *fp;
-  struct lzmafile *lzmafp;
-  SDDS_FILEBUFFER *fBuffer;
-
-  if (!SDDS_CheckDataset(SDDS_dataset, "SDDS_ReadNonNativeBinaryRow"))
-    return (0);
-  layout = &SDDS_dataset->layout;
-  fBuffer = &SDDS_dataset->fBuffer;
-
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = layout->gzfp;
-    for (i = 0; i < layout->n_columns; i++) {
-      if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-        continue;
-      type = layout->column_definition[i].type;
-      if (type == SDDS_ENUM) {
-        if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-        continue;
-      }
-      if (type == SDDS_STRING) {
-        if (!skip) {
-          if (((char ***)SDDS_dataset->data)[i][row])
-            free((((char ***)SDDS_dataset->data)[i][row]));
-          if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadNonNativeGZipBinaryString(gzfp, fBuffer, 0))) {
-            SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-            return (0);
-          }
-        } else {
-          if (!skipBinaryString(SDDS_dataset, 1)) {
-            SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-            return 0;
-          }
-        }
-      } else {
-        size = SDDS_type_size[type - 1];
-        if (!SDDS_GZipBufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, gzfp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-          SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadNonNativeBinaryRow)");
-          return (0);
-        }
-      }
-    }
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = layout->lzmafp;
-      for (i = 0; i < layout->n_columns; i++) {
-        if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        type = layout->column_definition[i].type;
-        if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-          continue;
-        }
-        if (type == SDDS_STRING) {
-          if (!skip) {
-            if (((char ***)SDDS_dataset->data)[i][row])
-              free((((char ***)SDDS_dataset->data)[i][row]));
-            if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadNonNativeLZMABinaryString(lzmafp, fBuffer, 0))) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-              return (0);
-            }
-          } else {
-            if (!skipBinaryString(SDDS_dataset, 1)) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-              return 0;
-            }
-          }
-        } else {
-          size = SDDS_type_size[type - 1];
-          if (!SDDS_LZMABufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, lzmafp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-            SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadNonNativeBinaryRow)");
-            return (0);
-          }
-        }
-      }
-    } else {
-      fp = layout->fp;
-      for (i = 0; i < layout->n_columns; i++) {
-        if (layout->column_definition[i].definition_mode & SDDS_WRITEONLY_DEFINITION)
-          continue;
-        type = layout->column_definition[i].type;
-        if (type == SDDS_ENUM) {
-          if (!readEnumCode(SDDS_dataset, i, row, skip, fileRow, invalidEnum)) return 0;
-          continue;
-        }
-        if (type == SDDS_STRING) {
-          if (!skip) {
-            if (((char ***)SDDS_dataset->data)[i][row])
-              free((((char ***)SDDS_dataset->data)[i][row]));
-            if (!(((char ***)SDDS_dataset->data)[i][row] = SDDS_ReadNonNativeBinaryString(fp, fBuffer, 0))) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-              return (0);
-            }
-          } else {
-            if (!skipBinaryString(SDDS_dataset, 1)) {
-              SDDS_SetError("Unable to read rows--failure reading string (SDDS_ReadNonNativeBinaryRow)");
-              return 0;
-            }
-          }
-        } else {
-          size = SDDS_type_size[type - 1];
-          if (!SDDS_BufferedRead(skip ? NULL : (char *)SDDS_dataset->data[i] + row * size, size, fp, fBuffer, type, SDDS_dataset->layout.byteOrderDeclared)) {
-            SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadNonNativeBinaryRow)");
-            return (0);
-          }
-        }
-      }
-    }
-#if defined(zLib)
-  }
-#endif
-  return (1);
-}
-
-/**
  * @brief Reads a non-native endian binary row from an SDDS dataset.
  *
  * This function reads a single row of data from the specified SDDS dataset, handling data with
@@ -4805,7 +4598,7 @@ static int32_t readNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, i
  *       to prevent undefined behavior.
  */
 int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int32_t skip) {
-  return readNonNativeBinaryRow(SDDS_dataset, row, skip, row, NULL);
+  return readBinaryRow(SDDS_dataset, row, skip, row, NULL, 1);
 }
 
 /**
@@ -4826,22 +4619,8 @@ int32_t SDDS_ReadNonNativeBinaryRow(SDDS_DATASET *SDDS_dataset, int64_t row, int
  * @note The caller is responsible for freeing the returned string to prevent memory leaks.
  */
 char *SDDS_ReadNonNativeBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_BufferedRead(&length, sizeof(length), fp, fBuffer, SDDS_LONG, 0))
-    return (0);
-  SDDS_SwapLong(&length);
-  if (length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_BufferedRead(skip ? NULL : string, sizeof(*string) * length, fp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, fp, NULL, NULL};
+  return readBinaryString(&input, skip, 1);
 }
 
 /**
@@ -4862,22 +4641,8 @@ char *SDDS_ReadNonNativeBinaryString(FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t
  * @note The caller is responsible for freeing the returned string to prevent memory leaks.
  */
 char *SDDS_ReadNonNativeLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_LZMABufferedRead(&length, sizeof(length), lzmafp, fBuffer, SDDS_LONG, 0))
-    return (0);
-  SDDS_SwapLong(&length);
-  if (length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_LZMABufferedRead(skip ? NULL : string, sizeof(*string) * length, lzmafp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, NULL, lzmafp, NULL};
+  return readBinaryString(&input, skip, 1);
 }
 
 #if defined(zLib)
@@ -4899,22 +4664,8 @@ char *SDDS_ReadNonNativeLZMABinaryString(struct lzmafile *lzmafp, SDDS_FILEBUFFE
  * @note The caller is responsible for freeing the returned string to prevent memory leaks.
  */
 char *SDDS_ReadNonNativeGZipBinaryString(gzFile gzfp, SDDS_FILEBUFFER *fBuffer, int32_t skip) {
-  int32_t length;
-  char *string;
-
-  if (!SDDS_GZipBufferedRead(&length, sizeof(length), gzfp, fBuffer, SDDS_LONG, 0))
-    return (0);
-  SDDS_SwapLong(&length);
-  if (length < 0)
-    return (0);
-  if (!(string = SDDS_Malloc((size_t)length + 1)))
-    return NULL;
-  if (length && !SDDS_GZipBufferedRead(skip ? NULL : string, sizeof(*string) * length, gzfp, fBuffer, SDDS_STRING, 0)) {
-    free(string);
-    return NULL;
-  }
-  string[length] = 0;
-  return (string);
+  BINARY_INPUT input = {fBuffer, NULL, NULL, gzfp};
+  return readBinaryString(&input, skip, 1);
 }
 #endif
 
