@@ -153,6 +153,19 @@ def test_failed_backup_preserves_original(tmp_path):
 
 
 @pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+def test_legacy_header_quoted_comment(tmp_path, suffix, compress):
+  """Legacy header values retain backslashes before an embedded quote."""
+  source = tmp_path / ("legacy.sdds" + suffix)
+  description = r'a \\" ! b'
+  source.write_bytes(compress((f'SDDS1\n&column name=x,type=long,description="{description}" &end\n'
+                               '&data mode=ascii &end\n1\n42\n').encode("ascii")))
+  assert stream(source, "-column=x") == ["42"]
+  summary = tmp_path / "summary.sdds"
+  run("sddsquery", source, f"-sddsOutput={summary}", "-column")
+  assert run("sdds2stream", summary, "-column=Description", "-noquotes").stdout == description + "\n"
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
 def test_ascii_quoted_comment_across_buffers(tmp_path, suffix, compress):
   """A quoted field may extend past the initial SDDS_MAXLINE buffer."""
   source = tmp_path / ("long.sdds" + suffix)
@@ -160,6 +173,23 @@ def test_ascii_quoted_comment_across_buffers(tmp_path, suffix, compress):
   source.write_bytes(compress(('SDDS1\n&column name=s,type=string &end\n&column name=i,type=long &end\n'
                                f'&data mode=ascii &end\n1\n"{label}" 42 ! comment\n').encode("ascii")))
   assert run("sdds2stream", source, "-column=s,i", "-noquotes", "-delimiter=:").stdout == label + ":42\n"
+
+
+@pytest.mark.parametrize("suffix,compress", COMPRESSIONS)
+def test_ascii_quoted_backslash_runs(tmp_path, suffix, compress):
+  """Both token readers must distinguish an escaped quote from the end of a field."""
+  source = tmp_path / ("quotes.sdds" + suffix)
+  header = ("SDDS1\n&parameter name=p,type=string &end\n"
+            "&column name=s,type=string &end\n&column name=label,type=string &end\n"
+            "&column name=id,type=long &end\n"
+            "&data mode=ascii &end\n")
+  for count in (1, 2, 3, 4):
+    value = "a b" + "\\" * count + '"c' + "\\" * count
+    token = '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # The comment scanner must agree on where the next quoted field starts.
+    source.write_bytes(compress((header + f'{token}\n1\n{token} "b ! c" 42 ! comment\n').encode("ascii")))
+    assert run("sdds2stream", source, "-parameter=p", "-noquotes").stdout == value + "\n"
+    assert run("sdds2stream", source, "-column=s,label,id", "-noquotes", "-delimiter=:").stdout == value + ":b ! c:42\n"
 
 
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_longdouble) != 16 or platform.machine().lower() not in ("x86_64", "amd64"),

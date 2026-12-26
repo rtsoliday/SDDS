@@ -1798,6 +1798,8 @@ char *fgetsSkipComments(SDDS_DATASET *SDDS_dataset, char *s, int32_t slen, FILE 
   return (NULL);
 }
 
+static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dataLine);
+
 /**
  * @brief Reads a line from a file with dynamic buffer resizing while skipping comment lines.
  *
@@ -1840,7 +1842,7 @@ char *fgetsSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t *sle
   }
   if (!fgetsReturn)
     return NULL;
-  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
+  cutOutComments(SDDS_dataset, *s, skip_char, 1);
   return (*s);
 }
 
@@ -1918,7 +1920,7 @@ char *fgetsLZMASkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   }
   if (!fgetsReturn)
     return NULL;
-  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
+  cutOutComments(SDDS_dataset, *s, skip_char, 1);
   return (*s);
 }
 
@@ -1999,10 +2001,25 @@ char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
   }
   if (!fgetsReturn)
     return NULL;
-  SDDS_CutOutComments(SDDS_dataset, *s, skip_char);
+  cutOutComments(SDDS_dataset, *s, skip_char, 1);
   return (*s);
 }
 #endif
+
+/** @brief Find the closing quote of an ASCII token without decoding its escapes.
+ *
+ * Consume backslash pairs together. Only an odd run of backslashes escapes
+ * the following quote. SDDS_InterpretEscapes decodes the token afterwards.
+ */
+static char *endOfQuotedToken(char *s) {
+  s++; /* opening quote */
+  while (*s && *s != '"') {
+    if (*s == '\\' && (s[1] == '\\' || s[1] == '"'))
+      s++;
+    s++;
+  }
+  return s;
+}
 
 /**
  * @brief Removes comments from a string based on a specified comment character.
@@ -2018,6 +2035,14 @@ char *fgetsGZipSkipCommentsResize(SDDS_DATASET *SDDS_dataset, char **s, int32_t 
  * @see SDDS_ParseSpecialComments
  */
 void SDDS_CutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc) {
+  cutOutComments(SDDS_dataset, s, cc, 0);
+}
+
+/** @brief Match the caller's quoting rules when scanning a complete line.
+ * ASCII data decodes backslash pairs. Legacy namelists retain them and
+ * treat a quote after any backslash as escaped, as in SDDS_GetTagValuePair.
+ */
+static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dataLine) {
   int32_t length, hasNewline;
   char *s0;
 
@@ -2039,8 +2064,11 @@ void SDDS_CutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc) {
   s0 = s;
   while (*s) {
     if ((*s == '"') && (s == s0 || *(s - 1) != '\\')) {
-      while (*++s && (*s != '"' || *(s - 1) == '\\'))
-        ;
+      if (dataLine)
+        s = endOfQuotedToken(s);
+      else
+        while (*++s && (*s != '"' || *(s - 1) == '\\'))
+          ;
       if (!*s)
         return;
       s++;
@@ -2078,7 +2106,7 @@ void SDDS_CutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc) {
  * @see SDDS_GetToken2
  */
 int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
-  char *ptr0, *ptr1, *escptr, *temp;
+  char *ptr0, *ptr1, *temp;
 
   /* save the pointer to the head of the string */
   ptr0 = s;
@@ -2093,15 +2121,7 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
   if (*s == '"') {
     /* if quoted string, skip to next quotation mark */
     ptr1 = s + 1; /* beginning of actual token */
-    do {
-      s++;
-      escptr = NULL;
-      if (*s == '\\' && *(s + 1) == '\\') {
-        /* skip and remember literal \ (indicated by \\ in the string) */
-        escptr = s + 1;
-        s += 2;
-      }
-    } while (*s && (*s != '"' || (*(s - 1) == '\\' && (s - 1) != escptr)));
+    s = endOfQuotedToken(s);
     /* replace trailing quotation mark with a space */
     if (*s == '"')
       *s = ' ';
@@ -2110,10 +2130,8 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
     do {
       s++;
       /* imbedded quotation marks are handled here */
-      if (*s == '"' && *(s - 1) != '\\') {
-        while (*++s && !(*s == '"' && *(s - 1) != '\\'))
-          ;
-      }
+      if (*s == '"' && *(s - 1) != '\\')
+        s = endOfQuotedToken(s);
     } while (*s && !isspace(*s));
   }
 
@@ -2150,7 +2168,7 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
  * @see SDDS_GetToken
  */
 int32_t SDDS_GetToken2(char *s, char **st, int32_t *strlength, char *buffer, int32_t buflen) {
-  char *ptr0, *ptr1, *escptr;
+  char *ptr0, *ptr1;
 
   /* save the pointer to the head of the string */
   ptr0 = s;
@@ -2165,15 +2183,7 @@ int32_t SDDS_GetToken2(char *s, char **st, int32_t *strlength, char *buffer, int
   if (*s == '"') {
     /* if quoted string, skip to next quotation mark */
     ptr1 = s + 1; /* beginning of actual token */
-    do {
-      s++;
-      escptr = NULL;
-      if (*s == '\\' && *(s + 1) == '\\') {
-        /* skip and remember literal \ (indicated by \\ in the string) */
-        escptr = s + 1;
-        s += 2;
-      }
-    } while (*s && (*s != '"' || (*(s - 1) == '\\' && (s - 1) != escptr)));
+    s = endOfQuotedToken(s);
     /* replace trailing quotation mark with a space */
     if (*s == '"')
       *s = ' ';
@@ -2182,10 +2192,8 @@ int32_t SDDS_GetToken2(char *s, char **st, int32_t *strlength, char *buffer, int
     do {
       s++;
       /* imbedded quotation marks are handled here */
-      if (*s == '"' && *(s - 1) != '\\') {
-        while (*++s && !(*s == '"' && *(s - 1) != '\\'))
-          ;
-      }
+      if (*s == '"' && *(s - 1) != '\\')
+        s = endOfQuotedToken(s);
     } while (*s && !isspace(*s));
   }
 
