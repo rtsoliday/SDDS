@@ -55,8 +55,8 @@ static BINARY_INPUT binaryInput(SDDS_DATASET *dataset) {
   return input;
 }
 
-double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder);
-static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder);
+static int32_t convertFloat80(unsigned char x[16], int32_t byteOrder, double *value);
+static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder, int32_t *invalidData);
 static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, int64_t fileRow, int32_t *invalidData, int32_t swap);
 
 static int32_t needsFloat80Conversion(int32_t type) {
@@ -164,7 +164,7 @@ int32_t SDDS_SetDefaultIOBufferSize(int32_t newValue) {
 int32_t SDDS_BufferedRead(void *target, int64_t targetSize, FILE *fp, SDDS_FILEBUFFER *fBuffer, int32_t type, int32_t byteOrder) {
   if (needsFloat80Conversion(type)) {
     BINARY_INPUT input = {fBuffer, fp, NULL, NULL};
-    return readFloat80Values(target, targetSize, &input, byteOrder);
+    return readFloat80Values(target, targetSize, &input, byteOrder, NULL);
   }
   if (!fBuffer->bufferSize) {
     /* just read into users buffer or seek if no buffer given */
@@ -243,7 +243,7 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
   }
   if (needsFloat80Conversion(type)) {
     BINARY_INPUT input = {fBuffer, NULL, lzmafp, NULL};
-    return readFloat80Values(target, targetSize, &input, byteOrder);
+    return readFloat80Values(target, targetSize, &input, byteOrder, NULL);
   }
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
     if (target)
@@ -310,7 +310,7 @@ int32_t SDDS_GZipBufferedRead(void *target, int64_t targetSize, gzFile gzfp, SDD
   }
   if (needsFloat80Conversion(type)) {
     BINARY_INPUT input = {fBuffer, NULL, NULL, gzfp};
-    return readFloat80Values(target, targetSize, &input, byteOrder);
+    return readFloat80Values(target, targetSize, &input, byteOrder, NULL);
   }
   if ((fBuffer->bytesLeft -= targetSize) >= 0) {
     if (target)
@@ -365,7 +365,7 @@ static int32_t readWireBytes(BINARY_INPUT *input, void *target, int64_t size) {
  * Read complete wire values even when a value spans two buffer fills.
  * The caller supplies a destination size in native bytes.
  */
-static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder) {
+static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input, int32_t byteOrder, int32_t *invalidData) {
   unsigned char raw[64][16];
   int64_t remaining = size / (int64_t)sizeof(double);
   if (size < 0 || size % sizeof(double))
@@ -375,7 +375,13 @@ static int32_t readFloat80Values(void *target, int64_t size, BINARY_INPUT *input
     if (!readWireBytes(input, raw, count * sizeof(raw[0])))
       return 0;
     for (i = 0; i < count; i++) {
-      double value = makeFloat64FromFloat80(raw[i], byteOrder);
+      double value;
+      if (!convertFloat80(raw[i], byteOrder, &value)) {
+        if (invalidData)
+          *invalidData = 1;
+        SDDS_SetError("SDDS_LONGDOUBLE value out of range");
+        return 0;
+      }
       if (target) {
         memcpy(target, &value, sizeof(value));
         target = (char *)target + sizeof(value);
@@ -2788,7 +2794,7 @@ static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, i
       int32_t size = SDDS_type_size[column->type - 1];
       void *target = skip ? NULL : (char *)dataset->data[i] + row * size;
       if (needsFloat80Conversion(column->type)
-            ? !readFloat80Values(target, size, &input, dataset->layout.byteOrderDeclared)
+            ? !readFloat80Values(target, size, &input, dataset->layout.byteOrderDeclared, invalidData)
             : !readWireBytes(&input, target, size)) {
         SDDS_SetError("Unable to read row--failure reading value (SDDS_ReadBinaryRow)");
         goto failed;
@@ -5583,26 +5589,9 @@ int32_t SDDS_UpdateNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset, uint32_t mode
   return (1);
 }
 
-/**
- * @brief Converts a 16-byte array representing a float80 value to a double.
- *
- * This function converts a 16-byte array, which represents an 80-bit floating-point (float80) value,
- * to a standard double-precision (64-bit) floating-point value. The conversion handles different
- * byte orders, supporting both big-endian and little-endian formats. On systems where `long double`
- * is implemented as 64-bit (such as Windows and Mac), this function allows reading SDDS_LONGDOUBLE
- * SDDS files with a loss of precision by translating float80 values to double.
- *
- * @param[in] x The 16-byte array representing the float80 value.
- * @param[in] byteOrder The byte order of the array, either `SDDS_BIGENDIAN_SEEN` or `SDDS_LITTLEENDIAN_SEEN`.
- *
- * @return double The converted double-precision floating-point value.
- *
- * @note This function assumes that the input array `x` is correctly formatted as an 80-bit floating-point
- *       value. On systems where `long double` is 80 bits, the conversion preserves as much precision as
- *       possible within the limitations of the double-precision format. On systems with 64-bit `long double`,
- *       the function translates the value with inherent precision loss.
- */
-double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder) {
+/** @brief Convert one padded x87 value, rejecting finite-to-zero or
+ * finite-to-infinity range loss before any non-native byte swapping. */
+static int32_t convertFloat80(unsigned char x[16], int32_t byteOrder, double *value) {
   int i, exponent;
   uint64_t significand = 0;
   double result;
@@ -5619,16 +5608,36 @@ double makeFloat64FromFloat80(unsigned char x[16], int32_t byteOrder) {
   for (i = 7; i >= 0; i--)
     significand = (significand << 8) | x[i];
 
-  /* The leading integer bit is explicit. Let ldexp handle double subnormals. */
-  if (exponent == 0x7fff)
+  if (exponent == 0x7fff) {
     result = significand == (UINT64_C(1) << 63) ? INFINITY : NAN;
-  else
-    result = ldexp((double)significand, (exponent ? exponent : 1) - 16383 - 63);
+  } else if (!significand) {
+    result = 0;
+  } else {
+    int shift;
+    uint64_t rounded, half, remainder;
+    exponent = (exponent ? exponent : 1) - 16383;
+    if (exponent > 1023 || exponent < -1075)
+      return 0;
+    /* Round once, directly to binary64 precision (nearest, ties to even).
+     * An x87 significand includes its leading bit. Discard 11 low bits
+     * for normal doubles and one more per exponent below -1022. Casting
+     * before this shift can round twice at a subnormal midpoint. */
+    shift = 11 + (exponent < -1022 ? -1022 - exponent : 0);
+    half = UINT64_C(1) << (shift - 1);
+    remainder = significand & (half | (half - 1));
+    rounded = shift == 64 ? 0 : significand >> shift;
+    if (remainder > half || (remainder == half && (rounded & 1)))
+      rounded++;
+    if (!rounded || (exponent == 1023 && rounded == (UINT64_C(1) << 53)))
+      return 0;
+    result = ldexp((double)rounded, exponent - 63 + shift);
+  }
   if (x[9] & 0x80)
     result = -result;
 
   /* The ordinary non-native reader swaps the entire page after conversion. */
   if (byteOrder == SDDS_BIGENDIAN_SEEN)
     SDDS_SwapDouble(&result);
-  return result;
+  *value = result;
+  return 1;
 }

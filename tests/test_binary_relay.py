@@ -2,16 +2,19 @@
 
 import gzip
 import lzma
+import math
 import struct
 import subprocess
 
 import pytest
 
-from sdds_test_utils import BIN_DIR
+from sdds_test_utils import BIN_DIR, IS_DARWIN_ARM64, IS_WINDOWS
 
 
 FORMATS = [("", bytes), (".gz", gzip.compress), (".xz", lzma.compress)]
 ORDERS = [("little", "<"), ("big", ">")]
+NARROW_LONG_DOUBLE = pytest.mark.skipif(
+  not (IS_WINDOWS or IS_DARWIN_ARM64), reason="requires 64-bit native long doubles")
 
 
 def run(tool, *args, check=True):
@@ -31,11 +34,51 @@ def corrupted(source, message=None):
     assert message in result.stderr
 
 
+def extended(order, significand, exponent, negative=False):
+  """SDDS reverses the first 12 bytes of each padded x87 value."""
+  value = struct.pack("<QHxx", significand, exponent + 16383 + (0x8000 if negative else 0))
+  return (value if order == "<" else value[::-1]) + bytes(4)
+
+
+@NARROW_LONG_DOUBLE
+@pytest.mark.parametrize("suffix,compress", FORMATS)
+@pytest.mark.parametrize("endian,order", ORDERS)
+def test_x87_round_once(tmp_path, monkeypatch, suffix, compress, endian, order):
+  monkeypatch.delenv("SDDS_LONGDOUBLE_64BITS", raising=False)
+  source = tmp_path / ("round.sdds" + suffix)
+  smallest = math.ldexp(1.0, -1074)
+  cases = [
+    (1 << 63, 3, 8.0),
+    (0, -16383, 0.0),
+    (1 << 63, -1074, smallest),
+    ((1 << 63) + 1, -1075, smallest),  # just above half a subnormal unit
+    ((3 << 62) - 1, -1074, smallest),  # just below the next midpoint
+    (3 << 62, -1074, 2 * smallest),  # exact tie to even
+    ((1 << 63) + 2049, -1023, float.fromhex("0x0.8000000000001p-1022")),
+    (1 << 63, 16384, math.inf),
+    (3 << 62, 16384, math.nan),
+  ]
+  data = b"".join(extended(order, m, e, neg) for neg in (False, True) for m, e, _ in cases)
+  expected = [(-x if neg else x) for neg in (False, True) for _, _, x in cases]
+  count = struct.pack(order + "i", len(expected))
+  for major in (0, 1):
+    header = ("SDDS4\n&parameter name=p,type=longdouble &end\n"
+              "&array name=a,type=longdouble &end\n&column name=x,type=longdouble &end\n"
+              f"&data mode=binary,endian={endian},column_major_order={major} &end\n").encode()
+    source.write_bytes(compress(header + count + data[:16] + count + data + data))
+    assert float(run("sdds2stream", source, "-parameter=p").stdout) == 8
+    for option in ("-array=a", "-column=x"):
+      actual = list(map(float, run("sdds2stream", source, option).stdout.split()))
+      assert len(actual) == len(expected)
+      assert [x.hex() for x in actual] == [x.hex() for x in expected]
+
+
 @pytest.mark.parametrize("suffix,compress", FORMATS)
 @pytest.mark.parametrize("endian,order", ORDERS)
 @pytest.mark.parametrize("kind,major", [("parameter", 0), ("array", 0), ("column", 0), ("column", 1)])
-def test_invalid_binary_values(tmp_path, suffix, compress, endian, order, kind, major):
-  """Never recover a shortened page after loss of a string."""
+def test_invalid_binary_values(tmp_path, monkeypatch, suffix, compress, endian, order, kind, major):
+  """Never recover a shortened page after loss of a string or long double."""
+  monkeypatch.delenv("SDDS_LONGDOUBLE_64BITS", raising=False)
   source = tmp_path / ("invalid.sdds" + suffix)
   count = struct.pack(order + "i", 1)
   prefix = count + (count if kind == "array" else b"")
@@ -50,6 +93,10 @@ def test_invalid_binary_values(tmp_path, suffix, compress, endian, order, kind, 
   for value in (b"a\0b", b"ab\0"):
     write("string", struct.pack(order + "i", len(value)) + value)
     corrupted(source, "Embedded NUL")
+  if IS_WINDOWS or IS_DARWIN_ARM64:
+    for exponent, negative in [(1200, False), (-1200, True), (-1075, False)]:
+      write("longdouble", extended(order, 1 << 63, exponent, negative))
+      corrupted(source, "SDDS_LONGDOUBLE value out of range")
 
 
 @pytest.mark.parametrize("suffix,compress", FORMATS)
