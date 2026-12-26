@@ -1163,6 +1163,8 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
       bigBufferCopySize = strlen(bigBufferCopy);
       do {
         if (!SDDS_ScanData2(bigBufferCopy, &bigBufferCopy, &bigBufferCopySize, array->definition->type, array->definition->field_length, array->data, j, 0)) {
+          free(buffer);
+          free(bigBuffer);
           SDDS_SetError("Unable to read array--error scanning data element (SDDS_ReadAsciiArrays)");
           return (0);
         }
@@ -1264,6 +1266,8 @@ static int32_t asciiEndOfInput(SDDS_DATASET *dataset) {
   SDDS_SetError("Unable to read ASCII input stream (SDDS_ReadAsciiPage)");
   return 0;
 }
+
+static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter);
 
 /**
  * @brief Reads a detailed page of data from an ASCII file into an SDDS dataset with optional sparsity and statistics.
@@ -1484,6 +1488,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       lineCount = 0;
       dataRead = NULL;
       for (i = 0; i < SDDS_dataset->layout.n_columns; i++) {
+        int32_t scanned;
         if (k == 0 && sparse_statistics != 0) {
           int64_t samples = !no_row_counts && n_rows < sparse_interval ? n_rows : sparse_interval;
           if (i == 0)
@@ -1570,7 +1575,14 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
           bigBufferCopy = bigBuffer;
           bigBufferCopySize = strlen(bigBufferCopy);
         }
-        if (!SDDS_ScanData2(bigBufferCopy, &bigBufferCopy, &bigBufferCopySize, layout->column_definition[i].type, layout->column_definition[i].field_length, SDDS_dataset->data[i], j, 0)) {
+        scanned = scanData2(bigBufferCopy, &bigBufferCopy, &bigBufferCopySize, layout->column_definition[i].type, layout->column_definition[i].field_length, SDDS_dataset->data[i], j, 0);
+        if (scanned < 0) {
+          /* A range error is not an incomplete final row. Do not silently
+           * truncate the page when fixed-row-count recovery is enabled. */
+          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+          return 0;
+        }
+        if (!scanned) {
           /* error, but may be recoverable */
           SDDS_dataset->n_rows = j;
 #if defined(zLib)
@@ -1707,6 +1719,31 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     free(bigBuffer);
 
   return (SDDS_dataset->page_number);
+}
+
+/**
+ * @brief Read a native long double without silently converting a finite
+ * nonzero value to infinity or zero on platforms with a narrower range.
+ * @return 1 for valid data, 0 for a scanning error, -1 for range loss.
+ */
+static int32_t scanLongDouble(const char *text, long double *result) {
+  char *end;
+  long double value;
+
+  errno = 0;
+  value = strtold(text, &end);
+  /* ERANGE alone also occurs for representable nonzero subnormals.
+   * Explicit infinities and NaNs do not cause a range error. */
+  if (errno == ERANGE && (!isfinite(value) || value == 0)) {
+    SDDS_SetError("SDDS_LONGDOUBLE value out of range");
+    return -1;
+  }
+  if (end == text) {
+    SDDS_SetError("Unable to scan SDDS_LONGDOUBLE value");
+    return 0;
+  }
+  *result = value;
+  return 1;
 }
 
 /**
@@ -1850,13 +1887,11 @@ int32_t SDDS_ScanData(char *string, int32_t type, int32_t field_length, void *da
       return (1);
     }
     break;
-  case SDDS_LONGDOUBLE:
-    if (sscanf(buffer, "%Lf", ((long double *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
+  case SDDS_LONGDOUBLE: {
+    int32_t scanned = scanLongDouble(buffer, (long double *)data + index);
+    free(buffer);
+    return scanned > 0;
+  }
   case SDDS_STRING:
     if (is_parameter) {
       int32_t len;
@@ -1955,6 +1990,11 @@ int32_t SDDS_ScanData(char *string, int32_t type, int32_t field_length, void *da
  *       It is more efficient for processing very long strings compared to `SDDS_ScanData`.
  */
 int32_t SDDS_ScanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter) {
+  return scanData2(string, pstring, strlength, type, field_length, data, index, is_parameter) > 0;
+}
+
+/** @brief Preserve a distinct negative result for non-recoverable range errors inside the page reader. */
+static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter) {
   char *buffer = NULL;
   int32_t abs_field_length, length;
   int32_t bufferSize = 0;
@@ -2064,13 +2104,11 @@ int32_t SDDS_ScanData2(char *string, char **pstring, int32_t *strlength, int32_t
       return (1);
     }
     break;
-  case SDDS_LONGDOUBLE:
-    if (sscanf(buffer, "%Lf", ((long double *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
+  case SDDS_LONGDOUBLE: {
+    int32_t scanned = scanLongDouble(buffer, (long double *)data + index);
+    free(buffer);
+    return scanned;
+  }
   case SDDS_STRING:
     if (is_parameter) {
       int32_t len;

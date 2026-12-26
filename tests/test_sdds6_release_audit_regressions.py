@@ -3,9 +3,11 @@
 import ctypes
 import gzip
 import lzma
+import math
 import platform
 import struct
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -190,6 +192,37 @@ def test_ascii_quoted_backslash_runs(tmp_path, suffix, compress):
     source.write_bytes(compress((header + f'{token}\n1\n{token} "b ! c" 42 ! comment\n').encode("ascii")))
     assert run("sdds2stream", source, "-parameter=p", "-noquotes").stdout == value + "\n"
     assert run("sdds2stream", source, "-column=s,label,id", "-noquotes", "-delimiter=:").stdout == value + ":b ! c:42\n"
+
+
+@pytest.mark.parametrize("layout", [
+  "&parameter name=p, type=longdouble &end\n&data mode=ascii &end\n{value}\n",
+  "&parameter name=p, type=longdouble, fixed_value={value} &end\n&data mode=ascii &end\n",
+  "&array name=a, type=longdouble &end\n&data mode=ascii &end\n2\n1 {value}\n",
+  "&column name=x, type=longdouble &end\n&data mode=ascii &end\n2\n1\n{value}\n",
+  "&column name=x, type=longdouble &end\n&data mode=ascii, fixed_row_count=1 &end\n2\n1\n{value}\n",
+], ids=["parameter", "fixed", "array", "column", "auto-recovery"])
+def test_ascii_longdouble_range_loss(tmp_path, layout):
+  source = tmp_path / "range.sdds"
+  exponent = 400 if ctypes.sizeof(ctypes.c_longdouble) == 8 else 6000
+  for value in (f"1e{exponent}", f"-1e-{exponent}"):
+    source.write_text("SDDS4\n" + layout.format(value=value))
+    result = run("sddscheck", source, "-failOnError", "-printErrors", check=False)
+    assert result.returncode == 1 and result.stdout.strip() == "corrupted"
+    assert "SDDS_LONGDOUBLE value out of range" in result.stderr
+
+
+def test_ascii_longdouble_valid_extremes(tmp_path):
+  source = tmp_path / "valid.sdds"
+  header = "SDDS4\n&parameter name=p, type=longdouble &end\n&column name=x, type=longdouble &end\n&data mode=ascii &end\n"
+  source.write_text(header + "5e-324\n5\n5e-324\n-0.0\ninf\n-inf\nnan\n")
+  assert float(stream(source, "-parameter=p")[0]) > 0
+  values = list(map(float, stream(source, "-column=x")))
+  assert values[0] > 0 and values[1:4] == [0, math.inf, -math.inf] and math.isnan(values[4])
+  if ctypes.sizeof(ctypes.c_longdouble) == 16 and platform.machine().lower() in ("x86_64", "amd64"):
+    # x87 has a wider exponent range than double.
+    source.write_text(header + "1e400\n1\n-1e-400\n")
+    assert Decimal("9e399") < Decimal(stream(source, "-parameter=p")[0]) < Decimal("2e400")
+    assert Decimal("-2e-400") < Decimal(stream(source, "-column=x")[0]) < Decimal("-9e-401")
 
 
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_longdouble) != 16 or platform.machine().lower() not in ("x86_64", "amd64"),
