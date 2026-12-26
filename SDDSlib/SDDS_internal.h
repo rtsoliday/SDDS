@@ -59,6 +59,7 @@ void SDDS_InvalidateRpnColumnArray(COLUMN_DEFINITION *definition);
 void SDDS_ReleaseArrayDefinition(SDDS_ARRAY *array, ARRAY_DEFINITION *layoutDefinition);
 int32_t SDDS_ScanFixedValue(const char *text, int32_t type, void *data);
 int32_t SDDS_ReadAsciiLine(SDDS_DATASET *dataset, char **buffer, int32_t *capacity, int64_t *offset);
+size_t SDDS_InterpretEscapesLength(char *s);
 int32_t SDDS_VerifyStringFormat(const char *format);
 const char *SDDS_AdjustIntegerFormat(const char *format, int32_t type, char *buffer, size_t size);
 char *SDDS_AllocateFormattedString(const char *format, ...);

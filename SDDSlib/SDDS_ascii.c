@@ -1826,10 +1826,16 @@ static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32
       result = -1;
     }
   } else if (type == SDDS_STRING) {
-    char **target = (char **)data + index;
-    SDDS_InterpretEscapes(buffer);
-    free(*target);
-    result = SDDS_CopyString(target, buffer);
+    size_t decoded = SDDS_InterpretEscapesLength(buffer);
+    if (memchr(buffer, 0, decoded)) {
+      SDDS_SetError("Embedded NUL in ASCII SDDS_STRING value");
+      result = -1;
+    } else {
+      char **target = (char **)data + index;
+      /* A token can be much shorter than the remaining input line. */
+      free(*target);
+      result = SDDS_CopyString(target, buffer);
+    }
   } else if (type == SDDS_CHARACTER) {
     SDDS_InterpretEscapes(buffer);
     ((char *)data)[index] = buffer[0];

@@ -594,22 +594,22 @@ static void checkFixedTextValues(const std::filesystem::path &path,
   assert(SDDS_Terminate(&dataset));
 }
 
-/** @brief SDDS6 fixed text uses the C data-token quoting and escape rules, and round-trips. */
+/** @brief SDDS6 fixed strings retain literal quotes and carriage returns in both readers. */
 static void testSdds6FixedTextParity(const std::filesystem::path &outputDirectory) {
   using sdds::Type;
   const auto directory = outputDirectory / "fixed-text-parity";
   std::filesystem::create_directories(directory);
   // Header text inside fixed_value="...", and the value both libraries must decode.
   const std::vector<std::tuple<Type, std::string, std::string>> cases = {
-      {Type::String, R"(\"hello world\")", "hello world"},
+      {Type::String, R"(\"hello world\")", "\"hello world\""},
       {Type::String, R"(a\\bc)", "a\bc"},
-      {Type::String, R"(\"quoted\" tail)", "quoted"},
-      {Type::String, R"(\"a\\\"b\" c)", "a\"b"},
+      {Type::String, R"(\"quoted\" tail)", "\"quoted\" tail"},
+      {Type::String, R"(\"a\\\"b\" c)", "\"a\"b\" c"},
       {Type::String, R"(  x\\q\\?\\'\\v\\9\\f\\a)", "  x\\q?'\v\t\f\a"},
       {Type::String, R"(\\101\\060)", "A0"},
       {Type::String, R"(trail\\)", "trail\\"},
-      {Type::String, R"(nul\\000after)", "nul"},
-      {Type::String, R"(cr\r)", "cr"},
+      {Type::String, R"(\\000)", ""},
+      {Type::String, R"(cr\r)", "cr\r"},
       {Type::String, "", ""},
       {Type::Character, R"(\\101x)", "A"},
       {Type::Character, R"(  \"b c\")", "b"},
@@ -642,6 +642,28 @@ static void testSdds6FixedTextParity(const std::filesystem::path &outputDirector
     writer.close();
     checkFixedTextValues(output, expected);
   }
+
+  // An embedded zero must fail instead of reducing the value to its prefix.
+  const auto nul = directory / "embedded-nul.sdds";
+  writeText(nul, "SDDS6\n&parameter name=s, type=string, fixed_value=\"nul\\\\000after\", &end\n"
+                 "&column name=state, type=enum, enum_values=\"0:OFF\", &end\n&data mode=ascii, &end\n1\n0\n");
+  assert(!cReadsFirstPage(nul) && !cppReadsFirstPage(nul));
+
+  auto bad = sdds::Reader::open(source).layout();
+  bad.parameters[0].fixedValue = std::string("a\0b", 3);
+  bool rejected = false;
+  try { auto writer = sdds::Writer::create(directory / "invalid.sdds", bad); }
+  catch (const sdds::Error &) { rejected = true; }
+  assert(rejected);
+
+  const auto legacy = directory / "legacy.sdds";
+  writeText(legacy, "SDDS1\r\n&parameter name=p, type=string, fixed_value=abc\r, &end\r\n"
+                    "&parameter name=s, type=string, fixed_value=\\000, &end\r\n"
+                    "&column name=x,type=long &end\r\n&data mode=ascii &end\r\n1\r\n7\r\n");
+  checkFixedTextValues(legacy, {{Type::String, "abc\r"}, {Type::String, ""}}, 1);
+  writeText(legacy, "SDDS1\n&parameter name=p, type=string, fixed_value=a\\000b, &end\n"
+                    "&column name=x,type=long &end\n&data mode=ascii &end\n1\n7\n");
+  assert(!cReadsFirstPage(legacy) && !cppReadsFirstPage(legacy));
 
   // A blank fixed character fails when its page is read, in both libraries.
   const auto blank = directory / "blank-character.sdds";
@@ -751,13 +773,16 @@ static void testSdds6PrimitiveRewrite(const std::filesystem::path &outputDirecto
   writeText(source, R"(SDDS6
 &parameter name=text, type=string, fixed_value="a\\\\bc", &end
 &parameter name=blank, type=character, fixed_value="\\040", &end
+&parameter name=quoted, type=string, fixed_value="\"abc\" xyz", &end
+&parameter name=cr, type=string, fixed_value="abc\r", &end
 &column name=value, type=long, &end
 &data mode=ascii, &end
 1
 7
 )");
   const std::vector<std::pair<sdds::Type, std::string>> expected = {
-      {sdds::Type::String, "a\\bc"}, {sdds::Type::Character, " "}};
+      {sdds::Type::String, "a\\bc"}, {sdds::Type::Character, " "},
+      {sdds::Type::String, "\"abc\" xyz"}, {sdds::Type::String, "abc\r"}};
   checkFixedTextValues(source, expected);
   for (const auto mode : {sdds::DataMode::Ascii, sdds::DataMode::Binary}) {
     auto reader = sdds::Reader::open(source);

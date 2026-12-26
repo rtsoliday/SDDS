@@ -726,10 +726,7 @@ int32_t SDDS_ConfigureEnumConversion(SDDS_DATASET *target, int32_t kind, int32_t
     char number[32];
     const char *label = *fixed;
     if (sourceType == SDDS_STRING) {
-      char *scan = NULL;
-      if (!SDDS_CopyString(&scan, *fixed)) goto fixedError;
-      if (!SDDS_ScanData(scan, SDDS_STRING, 0, &decodedFixed, 0, 1)) { free(scan); goto fixedError; }
-      free(scan);
+      if (!SDDS_ScanFixedValue(*fixed, SDDS_STRING, &decodedFixed)) goto fixedError;
       label = decodedFixed;
     } else if (sourceType == SDDS_ENUM) {
       if (!SDDS_ParseEnumCode(*fixed, &code) || !(label = sddsEnumLabel(*definition, code))) goto fixedError;
@@ -904,6 +901,19 @@ int32_t SDDS_ScanFixedValue(const char *text, int32_t type, void *data) {
   char *copy = NULL;
   int32_t ok;
   if (!text || !SDDS_CopyString(&copy, text)) return 0;
+  if (type == SDDS_STRING) {
+    /* Header parsing already removed the namelist quotes. The remaining
+     * quotes, spaces and carriage returns are part of the fixed value. */
+    size_t length = SDDS_InterpretEscapesLength(copy);
+    if (memchr(copy, 0, length) && strcmp(text, "\\0") && strcmp(text, "\\00") && strcmp(text, "\\000")) {
+      free(copy);
+      SDDS_SetError("Embedded NUL in fixed SDDS_STRING value");
+      return 0;
+    }
+    free(*(char **)data);
+    *(char **)data = copy;
+    return 1;
+  }
   ok = SDDS_ScanData(copy, type, 0, data, 0, 1);
   free(copy);
   return ok;

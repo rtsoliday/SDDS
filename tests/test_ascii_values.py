@@ -39,6 +39,8 @@ def test_integer_bounds(tmp_path, kind, minimum, maximum):
   ("double", "-1e400", b"out of range"), ("double", "1e-400", b"out of range"),
   ("longdouble", "1e+", b"Invalid SDDS"), ("double", "1e-", b"Invalid SDDS"),
   ("float", "1.0x", b"Invalid SDDS"), ("ulong64", "1junk", b"Invalid SDDS"),
+  ("string", r"abc\000def", b"NUL"), ("string", r"\00tail", b"NUL"),
+  ("string", r"abc\400", b"NUL"), ("string", r"abc\380def", b"NUL"),
 ])
 def test_invalid_value_in_all_sections(tmp_path, kind, bad, reason):
   for layout in (
@@ -64,6 +66,16 @@ def test_fixed_width_padding_and_signed_subnormals(tmp_path):
 def test_invalid_count(tmp_path, layout, token):
   wire = f"SDDS1\n&{layout} name=x,type=long &end\n&data mode=ascii &end\n{token}\n42\n"
   check_invalid(tmp_path / "bad-count.sdds", wire.encode(), b"SDDS_ReadAscii")
+
+
+def test_fixed_header_is_not_tokenized_twice(tmp_path):
+  path = tmp_path / "fixed.sdds"
+  path.write_bytes(b'SDDS6\n&parameter name=x,type=string,fixed_value="\\"abc\\" xyz" &end\n'
+                   b'&parameter name=y,type=string,fixed_value="abc\r" &end\n'
+                   b'&data mode=ascii &end\n')
+  result = subprocess.run([str(STREAM), str(path), "-parameter=x,y", "-noquotes", "-delimiter=:"],
+                          capture_output=True, check=True)
+  assert result.stdout.rstrip(b"\r\n") == b'"abc" xyz:abc\r:'
 
 
 @pytest.mark.parametrize("dimensions,counts", [(1, "1 2"), (2, "65536 65536")])

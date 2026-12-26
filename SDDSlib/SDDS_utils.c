@@ -5492,16 +5492,17 @@ int32_t SDDS_ArrayCount(SDDS_DATASET *page) {
  *
  * @sa SDDS_EscapeNewlines, SDDS_UnescapeNewlines
  */
-void SDDS_InterpretEscapes(char *s)
-/* \ddd = octal value
- * ANSI escape codes (n t b r f v \ ' " a ?
- * SDDS escape codes (! )
+void SDDS_InterpretEscapes(char *s) {
+  SDDS_InterpretEscapesLength(s);
+}
+
+/** @brief Decode SDDS escapes in place and return the byte count, including any
+ * decoded zero bytes but excluding the final string terminator.
  */
-{
-  char *ptr;
+size_t SDDS_InterpretEscapesLength(char *s) {
+  char *start = s, *ptr = s;
   int32_t count;
 
-  ptr = s;
   while (*s) {
     if (*s != '\\')
       *ptr++ = *s++;
@@ -5509,8 +5510,7 @@ void SDDS_InterpretEscapes(char *s)
       s++;
       if (!*s) {
         *ptr++ = '\\';
-        *ptr++ = 0;
-        return;
+        break;
       }
       switch (*s) {
       case 'n':
@@ -5576,6 +5576,7 @@ void SDDS_InterpretEscapes(char *s)
     }
   }
   *ptr = 0;
+  return (size_t)(ptr - start);
 }
 
 #define COMMENT_COMMANDS 3

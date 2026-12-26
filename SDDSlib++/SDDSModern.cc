@@ -253,7 +253,7 @@ std::string encodeFixedString(std::string_view text) {
   return encoded;
 }
 
-/** Apply C SDDS_InterpretEscapes, keeping only the text before any decoded NUL. */
+/** Decode C data escapes without discarding bytes after a decoded NUL. */
 std::string interpretDataEscapes(std::string_view input) {
   std::string result;
   for (std::size_t i = 0; i < input.size(); ++i) {
@@ -288,8 +288,6 @@ std::string interpretDataEscapes(std::string_view input) {
       }
     }
   }
-  const auto nul = result.find('\0');
-  if (nul != std::string::npos) result.resize(nul);
   return result;
 }
 
@@ -323,19 +321,23 @@ std::optional<std::string> dataToken(std::string_view text) {
 }
 
 /**
- * Decode an SDDS6 fixed string/character value as C SDDS_ScanFixedValue does. A
+ * Decode a fixed string or SDDS6 character as C SDDS_ScanFixedValue does. A
  * character without a token decodes to empty text so reading its page fails as in C.
  */
-std::string scanFixedText(std::string text, Type type) {
+std::string scanFixedText(const std::string &text, Type type) {
   if (type == Type::Character) {
     const auto token = dataToken(text);
     if (!token) return {};
     const auto decoded = interpretDataEscapes(*token);
     return std::string(1, decoded.empty() ? '\0' : decoded.front());
   }
-  if (!text.empty() && text.back() == '\r') text.pop_back();
-  if (!text.empty() && text.front() == '"') text = dataToken(text).value_or(std::string{});
-  return interpretDataEscapes(text);
+  // The namelist parser already removed the header quotes. A second
+  // tokenization would lose literal quotes, trailing text and CR bytes.
+  if (text == "\\0" || text == "\\00" || text == "\\000") return {};
+  auto decoded = interpretDataEscapes(text);
+  if (decoded.find('\0') != std::string::npos)
+    throwFormat("embedded NUL in fixed string parameter");
+  return decoded;
 }
 
 /** Parse an SDDS6 integer namelist value with the C strtoimax grammar and range. */
@@ -1308,11 +1310,12 @@ class BufferedStream {
       const auto byte = get();
       if (!byte)
         return result.empty() ? std::nullopt : std::optional<std::string>(std::move(result));
-      if (*byte == '\n')
+      if (*byte == '\n') {
+        if (!result.empty() && result.back() == '\r') result.pop_back();
         break;
-      if (*byte != '\r')
-        result.push_back(static_cast<char>(*byte));
-      if (result.size() > maxBytes)
+      }
+      result.push_back(static_cast<char>(*byte));
+      if (result.size() > maxBytes && !(result.back() == '\r' && result.size() - 1 == maxBytes))
         throwLimit("line exceeds configured limit", path);
     }
     return result;
@@ -1415,6 +1418,9 @@ Tags parseTags(std::string_view text, bool strict, bool cQuotes = false) {
     ++position;
     while (position < text.size() && std::isspace(static_cast<unsigned char>(text[position])))
       ++position;
+    // Legacy fixed strings contain data escapes directly. Preserve their
+    // spelling until the parameter type is known, avoiding a second decode.
+    const bool legacyFixed = !strict && lower(key) == "fixed_value";
     std::string value;
     if (position < text.size() && text[position] == '"') {
       ++position;
@@ -1434,14 +1440,15 @@ Tags parseTags(std::string_view text, bool strict, bool cQuotes = false) {
       }
       if (cQuotes && !closed)
         throwFormat("unterminated quoted value for namelist tag " + key);
-      value = unescape(value, strict);
     } else {
       const std::size_t valueStart = position;
       while (position < text.size() && text[position] != ',' &&
-             !std::isspace(static_cast<unsigned char>(text[position])))
+             (!std::isspace(static_cast<unsigned char>(text[position])) ||
+              (legacyFixed && text[position] == '\r')))
         ++position;
-      value = unescape(text.substr(valueStart, position - valueStart), strict);
+      value = text.substr(valueStart, position - valueStart);
     }
+    if (!legacyFixed) value = unescape(value, strict);
     tags.emplace_back(strict ? std::move(key) : lower(std::move(key)), std::move(value));
   }
   return tags;
@@ -1692,9 +1699,12 @@ void validateLayout(Layout &layout) {
   if (layout.data.rowCountMode == RowCountMode::Fixed && layout.data.fixedRowIncrement < 1)
     throwFormat("fixed row increment must be positive");
 
-  for (const auto &definition : layout.parameters)
+  for (const auto &definition : layout.parameters) {
     if (definition.type == Type::Enum && definition.fixedValue)
       definition.enumDefinition->label(parseEnumCode(*definition.fixedValue, "fixed enum code"));
+    if (definition.type == Type::String && definition.fixedValue && definition.fixedValue->find('\0') != std::string::npos)
+      throwFormat("embedded NUL in fixed string parameter", {}, 0, definition.name);
+  }
   for (const auto &definition : layout.columns)
     if (definition.type == Type::Enum && definition.fieldLength) throwFormat("enum field_length must be zero");
   for (const auto &definition : layout.arrays)
@@ -1769,8 +1779,12 @@ void parseLayoutStream(BufferedStream &stream, Layout &layout, const ReaderOptio
       ParameterDefinition definition;
       static_cast<FieldMetadata &>(definition) = fieldFrom(command->tags, layout.version, options.limits);
       definition.fixedValue = tag(command->tags, "fixed_value");
-      if (layout.version == 6 && (definition.type == Type::String || definition.type == Type::Character) && definition.fixedValue)
-        definition.fixedValue = scanFixedText(*definition.fixedValue, definition.type);
+      if (definition.fixedValue) {
+        if (definition.type == Type::String || (layout.version == 6 && definition.type == Type::Character))
+          definition.fixedValue = scanFixedText(*definition.fixedValue, definition.type);
+        else if (layout.version != 6)
+          definition.fixedValue = unescape(*definition.fixedValue);
+      }
       layout.parameters.push_back(std::move(definition));
     } else if (command->name == "column") {
       ColumnDefinition definition;
@@ -2563,6 +2577,8 @@ void writeLayout(BufferedStream &stream, Layout &layout, const WriterOptions &op
       const auto &value = *definition.fixedValue;
       if (layout.version == 6 && (definition.type == Type::String || definition.type == Type::Character)) {
         command += "fixed_value=" + quoteRequired(encodeFixedString(value)) + ", ";
+      } else if (definition.type == Type::String && value.empty()) {
+        command += "fixed_value=\\000, ";
       } else if (definition.type == Type::Character && !value.empty() &&
                  std::isspace(static_cast<unsigned char>(value.front()))) {
         // Legacy readers skip a blank token, but decode the octal escape after tokenizing.
