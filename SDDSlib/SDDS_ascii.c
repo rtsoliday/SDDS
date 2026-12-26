@@ -21,9 +21,9 @@
 
 #include "SDDS.h"
 #include "SDDS_internal.h"
-#include <errno.h>
-#include <ctype.h>
 #include "mdb.h"
+#include <errno.h>
+#include <inttypes.h>
 #include <ctype.h>
 #include <float.h>
 
@@ -40,6 +40,8 @@
    other, it is okay that they share this buffer.
 */
 #define INITIAL_BIG_BUFFER_SIZE SDDS_MAXLINE
+
+static int32_t scanNumber(const char *text, int32_t type, void *data, int64_t index);
 
 /* Enough decimal digits to round-trip native long doubles, including MSVC's
  * 64-bit type and Unix 80-bit/128-bit types. Older C libraries lack the C11
@@ -1075,11 +1077,21 @@ int32_t SDDS_ReadAsciiArrays(SDDS_DATASET *SDDS_dataset) {
       }
     }
     for (j = 0; j < array->definition->dimensions; j++) {
-      if (SDDS_GetToken(bigBuffer, buffer, SDDS_MAXLINE) <= 0 || sscanf(buffer, "%" SCNd32, array->dimension + j) != 1 || array->dimension[j] < 0) {
-        SDDS_SetError("Unable to read array--dimensions missing or negative (SDDS_ReadAsciiArrays)");
+      if (SDDS_GetToken(bigBuffer, buffer, bufferSize) <= 0 ||
+          scanNumber(buffer, SDDS_LONG, array->dimension, j) != 1 || array->dimension[j] < 0 ||
+          (array->dimension[j] && array->elements > INT32_MAX / array->dimension[j])) {
+        free(buffer);
+        free(bigBuffer);
+        SDDS_SetError("Unable to read array--invalid dimensions or element count (SDDS_ReadAsciiArrays)");
         return (0);
       }
       array->elements *= array->dimension[j];
+    }
+    if (!SDDS_StringIsBlank(bigBuffer)) {
+      free(buffer);
+      free(bigBuffer);
+      SDDS_SetError("Unable to read array--extra dimensions (SDDS_ReadAsciiArrays)");
+      return 0;
     }
     if (!array->elements)
       continue;
@@ -1361,7 +1373,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         SDDS_SetError("Unable to read page--missing row count after parameters or arrays (SDDS_ReadAsciiPage)");
         return 0;
       }
-      if (sscanf(bigBuffer, "%" SCNd64, &n_rows) != 1 || n_rows < 0) {
+      if (scanNumber(bigBuffer, SDDS_LONG64, &n_rows, 0) != 1 || n_rows < 0) {
         free(bigBuffer);
         SDDS_SetError("Unable to read page--file has no (valid) number-of-rows entry (SDDS_ReadAsciiPage)");
         return (0);
@@ -1471,7 +1483,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         }
         scanned = scanData2(bigBufferCopy, &bigBufferCopy, &bigBufferCopySize, layout->column_definition[i].type, layout->column_definition[i].field_length, SDDS_dataset->data[i], j, 0);
         if (scanned < 0) {
-          /* A range error is not an incomplete final row. Do not silently
+          /* A malformed value is not an incomplete final row. Do not silently
            * truncate the page when fixed-row-count recovery is enabled. */
           freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           return 0;
@@ -1617,27 +1629,64 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 }
 
 /**
- * @brief Read a native long double without silently converting a finite
- * nonzero value to infinity or zero on platforms with a narrower range.
- * @return 1 for valid data, 0 for a scanning error, -1 for range loss.
+ * @brief Parse one complete numeric token in its destination precision.
+ * @return 1 on success, -1 for invalid data that row recovery must not hide.
  */
-static int32_t scanLongDouble(const char *text, long double *result) {
-  char *end;
-  long double value;
+static int32_t scanNumber(const char *text, int32_t type, void *data, int64_t index) {
+  char *end, error[100];
+  intmax_t signedValue = 0;
+  uintmax_t unsignedValue = 0;
+  long double real = 0;
+  int range = 0;
 
+  while (isspace((unsigned char)*text))
+    text++;
   errno = 0;
-  value = strtold(text, &end);
-  /* ERANGE alone also occurs for representable nonzero subnormals.
-   * Explicit infinities and NaNs do not cause a range error. */
-  if (errno == ERANGE && (!isfinite(value) || value == 0)) {
-    SDDS_SetError("SDDS_LONGDOUBLE value out of range");
+  if (SDDS_FLOATING_TYPE(type)) {
+    if (type == SDDS_FLOAT)
+      real = strtof(text, &end);
+    else if (type == SDDS_DOUBLE)
+      real = strtod(text, &end);
+    else
+      real = strtold(text, &end);
+    /* Nonzero subnormals can also set ERANGE. Explicit infinities and
+     * NaNs, and zero with any exponent, remain valid. */
+    range = errno == ERANGE && (!isfinite(real) || real == 0);
+  } else if (type == SDDS_USHORT || type == SDDS_ULONG || type == SDDS_ULONG64) {
+    uintmax_t maximum = type == SDDS_USHORT ? UINT16_MAX : type == SDDS_ULONG ? UINT32_MAX : UINT64_MAX;
+    unsignedValue = strtoumax(text, &end, 10);
+    range = errno == ERANGE || unsignedValue > maximum || (*text == '-' && unsignedValue != 0);
+  } else {
+    intmax_t minimum = type == SDDS_SHORT ? INT16_MIN : type == SDDS_LONG ? INT32_MIN : INT64_MIN;
+    intmax_t maximum = type == SDDS_SHORT ? INT16_MAX : type == SDDS_LONG ? INT32_MAX : INT64_MAX;
+    signedValue = strtoimax(text, &end, 10);
+    range = errno == ERANGE || signedValue < minimum || signedValue > maximum;
+  }
+  if (end == text || !SDDS_StringIsBlank(end)) {
+    snprintf(error, sizeof(error), "Invalid SDDS %s value", SDDS_type_name[type - 1]);
+    SDDS_SetError(error);
     return -1;
   }
-  if (end == text) {
-    SDDS_SetError("Unable to scan SDDS_LONGDOUBLE value");
-    return 0;
+  if (range) {
+    size_t i;
+    snprintf(error, sizeof(error), "SDDS_%s value out of range", SDDS_type_name[type - 1]);
+    for (i = 5; error[i] && error[i] != ' '; i++)
+      error[i] = (char)toupper((unsigned char)error[i]);
+    SDDS_SetError(error);
+    return -1;
   }
-  *result = value;
+  switch (type) {
+  case SDDS_SHORT: ((int16_t *)data)[index] = (int16_t)signedValue; break;
+  case SDDS_USHORT: ((uint16_t *)data)[index] = (uint16_t)unsignedValue; break;
+  case SDDS_LONG: ((int32_t *)data)[index] = (int32_t)signedValue; break;
+  case SDDS_ULONG: ((uint32_t *)data)[index] = (uint32_t)unsignedValue; break;
+  case SDDS_LONG64: ((int64_t *)data)[index] = (int64_t)signedValue; break;
+  case SDDS_ULONG64: ((uint64_t *)data)[index] = (uint64_t)unsignedValue; break;
+  case SDDS_FLOAT: ((float *)data)[index] = (float)real; break;
+  case SDDS_DOUBLE: ((double *)data)[index] = (double)real; break;
+  case SDDS_LONGDOUBLE: ((long double *)data)[index] = real; break;
+  default: return -1;
+  }
   return 1;
 }
 
@@ -1676,176 +1725,7 @@ static int32_t scanLongDouble(const char *text, long double *result) {
  *       For string data types, the function manages memory allocation for the data array elements.
  */
 int32_t SDDS_ScanData(char *string, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter) {
-  char *buffer = NULL;
-  int32_t abs_field_length, length;
-  int32_t bufferSize = 0;
-
-  abs_field_length = abs(field_length);
-  if (!string) {
-    SDDS_SetError("Unable to scan data--input string is NULL (SDDS_ScanData)");
-    return (0);
-  }
-  if (!data) {
-    SDDS_SetError("Unable to scan data--data pointer is NULL (SDDS_ScanData)");
-    return (0);
-  }
-  if (!(buffer = SDDS_Malloc(sizeof(*buffer) * (bufferSize = SDDS_MAXLINE)))) {
-    SDDS_SetError("Unable to scan data--allocation failure (SDDS_ScanData)");
-    return (0);
-  }
-  if ((length = strlen(string)) < abs_field_length)
-    length = abs_field_length;
-  if (bufferSize <= length) {
-    if (!(buffer = SDDS_Realloc(buffer, sizeof(*buffer) * (bufferSize = 2 * length)))) {
-      /* I allocate 2*length in the hopes that I won't need to realloc too often if I do this */
-      SDDS_SetError("Unable to scan data--allocation failure (SDDS_ScanData)");
-      return (0);
-    }
-  }
-  if (type != SDDS_STRING) {
-    /* for non-string data, fill buffer with string to be scanned */
-    if (field_length) {
-      /* fill with fixed number of characters */
-      if (abs_field_length > (int32_t)strlen(string)) {
-        strcpy(buffer, string);
-        *string = 0;
-      } else {
-        strncpy(buffer, string, abs_field_length);
-        buffer[field_length] = 0;
-        memmove(string, string + abs_field_length, strlen(string + abs_field_length) + 1);
-      }
-    } else if (SDDS_GetToken(string, buffer, bufferSize) < 0) {
-      SDDS_SetError("Unable to scan data--tokenizing error (SDDS_ScanData)");
-      return (0);
-    }
-  }
-  switch (type) {
-  case SDDS_SHORT:
-    if (sscanf(buffer, "%hd", ((short *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_USHORT:
-    if (sscanf(buffer, "%hu", ((unsigned short *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ENUM:
-    if (SDDS_ParseEnumCode(buffer, ((int32_t *)data) + index)) {
-      free(buffer);
-      return 1;
-    }
-    break;
-  case SDDS_LONG:
-    if (sscanf(buffer, "%" SCNd32, ((int32_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ULONG:
-    if (sscanf(buffer, "%" SCNu32, ((uint32_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_LONG64:
-    if (sscanf(buffer, "%" SCNd64, ((int64_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ULONG64:
-    if (sscanf(buffer, "%" SCNu64, ((uint64_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_FLOAT:
-    if (sscanf(buffer, "%f", ((float *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_DOUBLE:
-    if (sscanf(buffer, "%lf", ((double *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_LONGDOUBLE: {
-    int32_t scanned = scanLongDouble(buffer, (long double *)data + index);
-    free(buffer);
-    return scanned > 0;
-  }
-  case SDDS_STRING:
-    if (is_parameter) {
-      int32_t len;
-      if (((char **)data)[index]) {
-        free(((char **)data)[index]);
-        ((char **)data)[index] = NULL;
-      }
-      if ((len = strlen(string)) > 0) {
-        if (string[len - 1] == '\r')
-          string[len - 1] = 0;
-      }
-      if (string[0] == '"')
-        SDDS_GetToken(string, buffer, bufferSize);
-      else
-        strcpy(buffer, string);
-      SDDS_InterpretEscapes(buffer);
-      if (SDDS_CopyString(((char **)data) + index, buffer)) {
-        if (buffer)
-          free(buffer);
-        return (1);
-      }
-    } else {
-      if (field_length) {
-        if (abs_field_length > (int32_t)strlen(string)) {
-          strcpy(buffer, string);
-          *string = 0;
-        } else {
-          strncpy(buffer, string, abs_field_length);
-          buffer[abs_field_length] = 0;
-          memmove(string, string + abs_field_length, strlen(string + abs_field_length) + 1);
-        }
-        if (field_length < 0)
-          SDDS_RemovePadding(buffer);
-      } else if (SDDS_GetToken(string, buffer, bufferSize) < 0)
-        break;
-      if (((char **)data)[index]) {
-        free(((char **)data)[index]);
-        ((char **)data)[index] = NULL;
-      }
-      SDDS_InterpretEscapes(buffer);
-      if (SDDS_CopyString(((char **)data) + index, buffer)) {
-        if (buffer)
-          free(buffer);
-        return (1);
-      }
-    }
-    break;
-  case SDDS_CHARACTER:
-    SDDS_InterpretEscapes(buffer);
-    *(((char *)data) + index) = buffer[0];
-    if (buffer)
-      free(buffer);
-    return (1);
-  default:
-    SDDS_SetError("Unknown data type encountered (SDDS_ScanData)");
-    return (0);
-  }
-  SDDS_SetError("Unable to scan data--scanning or allocation error (SDDS_ScanData)");
-  return (0);
+  return scanData2(string, NULL, NULL, type, field_length, data, index, is_parameter) > 0;
 }
 
 /**
@@ -1888,185 +1768,77 @@ int32_t SDDS_ScanData2(char *string, char **pstring, int32_t *strlength, int32_t
   return scanData2(string, pstring, strlength, type, field_length, data, index, is_parameter) > 0;
 }
 
-/** @brief Preserve a distinct negative result for non-recoverable range errors inside the page reader. */
+/** @brief Preserve a distinct negative result for non-recoverable data errors inside the page reader. */
 static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter) {
-  char *buffer = NULL;
-  int32_t abs_field_length, length;
-  int32_t bufferSize = 0;
+  int32_t result = 1;
+  size_t length, width;
+  char *buffer;
 
-  abs_field_length = abs(field_length);
-  if (!string) {
-    SDDS_SetError("Unable to scan data--input string is NULL (SDDS_ScanData2)");
-    return (0);
+  if (!string || !data || (pstring && (!strlength || *strlength < 0))) {
+    SDDS_SetError("Invalid input or destination (SDDS_ScanData)");
+    return 0;
   }
-  if (!data) {
-    SDDS_SetError("Unable to scan data--data pointer is NULL (SDDS_ScanData2)");
-    return (0);
+  length = pstring ? (size_t)*strlength : strlen(string);
+  width = field_length < 0 ? -(int64_t)field_length : field_length;
+  if (width > length)
+    width = length;
+  if (length >= INT32_MAX || !(buffer = SDDS_Malloc(length + 1))) {
+    SDDS_SetError("Unable to allocate token buffer (SDDS_ScanData)");
+    return -1;
   }
-  if (!(buffer = SDDS_Malloc(sizeof(*buffer) * (bufferSize = SDDS_MAXLINE)))) {
-    SDDS_SetError("Unable to scan data--allocation failure (SDDS_ScanData2)");
-    return (0);
-  }
-  length = *strlength;
-  if (length < abs_field_length)
-    length = abs_field_length;
-  if (bufferSize <= length) {
-    if (!(buffer = SDDS_Realloc(buffer, sizeof(*buffer) * (bufferSize = 2 * length)))) {
-      /* I allocate 2*length in the hopes that I won't need to realloc too often if I do this */
-      SDDS_SetError("Unable to scan data--allocation failure (SDDS_ScanData2)");
-      return (0);
-    }
-  }
-  if (type != SDDS_STRING) {
-    /* for non-string data, fill buffer with string to be scanned */
-    if (field_length) {
-      /* fill with fixed number of characters */
-      if (abs_field_length > *strlength) {
-        strcpy(buffer, string);
-        **pstring = 0;
-        *strlength = 0;
-      } else {
-        strncpy(buffer, string, abs_field_length);
-        buffer[abs_field_length] = 0;
-        *pstring += abs_field_length;
-        *strlength -= abs_field_length;
-      }
-    } else if (SDDS_GetToken2(string, pstring, strlength, buffer, bufferSize) < 0) {
-      SDDS_SetError("Unable to scan data--tokenizing error (SDDS_ScanData2)");
-      return (0);
-    }
-  }
-  switch (type) {
-  case SDDS_SHORT:
-    if (sscanf(buffer, "%hd", ((short *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_USHORT:
-    if (sscanf(buffer, "%hu", ((unsigned short *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ENUM:
-    if (SDDS_ParseEnumCode(buffer, ((int32_t *)data) + index)) {
-      free(buffer);
-      return 1;
-    }
-    break;
-  case SDDS_LONG:
-    if (sscanf(buffer, "%" SCNd32, ((int32_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ULONG:
-    if (sscanf(buffer, "%" SCNu32, ((uint32_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_LONG64:
-    if (sscanf(buffer, "%" SCNd64, ((int64_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_ULONG64:
-    if (sscanf(buffer, "%" SCNu64, ((uint64_t *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_FLOAT:
-    if (sscanf(buffer, "%f", ((float *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_DOUBLE:
-    if (sscanf(buffer, "%lf", ((double *)data) + index) == 1) {
-      if (buffer)
-        free(buffer);
-      return (1);
-    }
-    break;
-  case SDDS_LONGDOUBLE: {
-    int32_t scanned = scanLongDouble(buffer, (long double *)data + index);
-    free(buffer);
-    return scanned;
-  }
-  case SDDS_STRING:
-    if (is_parameter) {
-      int32_t len;
-      if (((char **)data)[index]) {
-        free(((char **)data)[index]);
-        ((char **)data)[index] = NULL;
-      }
-      if ((len = *strlength) > 0) {
-        if (*pstring[len - 1] == '\r') {
-          *pstring[len - 1] = 0;
-          *strlength -= 1;
-        }
-      }
-      if (*pstring[0] == '"')
-        SDDS_GetToken2(*pstring, pstring, strlength, buffer, bufferSize);
-      else
-        strcpy(buffer, string);
-      SDDS_InterpretEscapes(buffer);
-      if (SDDS_CopyString(((char **)data) + index, buffer)) {
-        if (buffer)
-          free(buffer);
-        return (1);
-      }
+
+  /* SDDS_ScanData removes a token in place. SDDS_ScanData2 advances the
+   * caller's cursor instead. Both must interpret the token identically. */
+  if (type == SDDS_STRING && is_parameter && *string != '"') {
+    if (length && string[length - 1] == '\r')
+      length--;
+    memcpy(buffer, string, length);
+    buffer[length] = 0;
+  } else if (field_length && !(type == SDDS_STRING && is_parameter)) {
+    memcpy(buffer, string, width);
+    buffer[width] = 0;
+    if (pstring) {
+      *pstring += width;
+      *strlength -= (int32_t)width;
     } else {
-      if (field_length) {
-        if (abs_field_length > *strlength) {
-          strcpy(buffer, string);
-          **pstring = 0;
-          *strlength = 0;
-        } else {
-          strncpy(buffer, string, abs_field_length);
-          buffer[abs_field_length] = 0;
-          *pstring += abs_field_length;
-          *strlength -= abs_field_length;
-        }
-        if (field_length < 0)
-          SDDS_RemovePadding(buffer);
-      } else if (SDDS_GetToken2(string, pstring, strlength, buffer, bufferSize) < 0)
-        break;
-      if (((char **)data)[index]) {
-        free(((char **)data)[index]);
-        ((char **)data)[index] = NULL;
-      }
-      SDDS_InterpretEscapes(buffer);
-      if (SDDS_CopyString(((char **)data) + index, buffer)) {
-        if (buffer)
-          free(buffer);
-        return (1);
-      }
+      memmove(string, string + width, length - width + 1);
     }
-    break;
-  case SDDS_CHARACTER:
-    SDDS_InterpretEscapes(buffer);
-    *(((char *)data) + index) = buffer[0];
-    if (buffer)
+    if (type == SDDS_STRING && field_length < 0)
+      SDDS_RemovePadding(buffer);
+  } else {
+    int32_t size = (int32_t)length + 1;
+    int32_t count = pstring ? SDDS_GetToken2(string, pstring, strlength, buffer, size) : SDDS_GetToken(string, buffer, size);
+    if (count < 0) {
       free(buffer);
-    return 1;
-  default:
-    SDDS_SetError("Unknown data type encountered (SDDS_ScanData2)");
-    return (0);
+      SDDS_SetError("Unable to scan data--tokenizing error (SDDS_ScanData)");
+      return 0;
+    }
   }
-  SDDS_SetError("Unable to scan data--scanning or allocation error (SDDS_ScanData2)");
-  return (0);
+  if (is_parameter && !field_length && (SDDS_NUMERIC_TYPE(type) || type == SDDS_ENUM) &&
+      !SDDS_StringIsBlank(pstring ? *pstring : string)) {
+    SDDS_SetError("Trailing data after numeric SDDS parameter");
+    result = -1;
+  } else if (SDDS_NUMERIC_TYPE(type)) {
+    result = scanNumber(buffer, type, data, index);
+  } else if (type == SDDS_ENUM) {
+    if (!SDDS_ParseEnumCode(buffer, (int32_t *)data + index)) {
+      SDDS_SetError("Invalid SDDS enum code");
+      result = -1;
+    }
+  } else if (type == SDDS_STRING) {
+    char **target = (char **)data + index;
+    SDDS_InterpretEscapes(buffer);
+    free(*target);
+    result = SDDS_CopyString(target, buffer);
+  } else if (type == SDDS_CHARACTER) {
+    SDDS_InterpretEscapes(buffer);
+    ((char *)data)[index] = buffer[0];
+  } else {
+    SDDS_SetError("Unknown data type encountered (SDDS_ScanData)");
+    result = 0;
+  }
+  free(buffer);
+  return result;
 }
 
 /**
