@@ -1226,6 +1226,24 @@ static int32_t asciiEndOfInput(SDDS_DATASET *dataset) {
   return 0;
 }
 
+/**
+ * @brief Require a clean end of input after the last ASCII data record.
+ *
+ * Read through the decoder so it can check the trailer. SDDS_ReadAsciiLine
+ * skips comments and distinguishes clean EOF from a read or decoder error.
+ * A blank line followed by more data is a gap, not a short final page.
+ */
+static int32_t checkAsciiEnd(SDDS_DATASET *dataset, char **buffer, int32_t *capacity) {
+  int32_t status;
+  while ((status = SDDS_ReadAsciiLine(dataset, buffer, capacity, NULL)) == 1) {
+    if (!SDDS_StringIsBlank(*buffer)) {
+      SDDS_SetError("Unexpected data after end of ASCII page (SDDS_ReadAsciiPage)");
+      return 0;
+    }
+  }
+  return status < 0;
+}
+
 static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter);
 
 /**
@@ -1267,34 +1285,14 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
   int32_t bigBufferCopySize;
   char *bigBuffer = NULL;
   int32_t bigBufferSize = 0;
-  /*  char *ptr; */
-#if defined(zLib)
-  gzFile gzfp = NULL;
-#endif
-  FILE *fp = NULL;
   void **statData=NULL;
   double statResult;
-  struct lzmafile *lzmafp = NULL;
-  /*  double value; */
 
   if (SDDS_dataset->autoRecovered)
     return -1;
 
   SDDS_SetReadRecoveryMode(SDDS_dataset, 0);
 
-#if defined(zLib)
-  if (SDDS_dataset->layout.gzipFile) {
-    gzfp = SDDS_dataset->layout.gzfp;
-  } else {
-#endif
-    if (SDDS_dataset->layout.lzmaFile) {
-      lzmafp = SDDS_dataset->layout.lzmafp;
-    } else {
-      fp = SDDS_dataset->layout.fp;
-    }
-#if defined(zLib)
-  }
-#endif
   if (SDDS_dataset->page_number == -1)
     return -1;
   if (!SDDS_AsciiDataExpected(SDDS_dataset) && SDDS_dataset->page_number != 0)
@@ -1347,6 +1345,16 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 
   if (layout->n_arrays)
     pageDataRead = 1;
+
+  /* With only fixed parameters, no later page read will reach the trailer. */
+  if (!SDDS_AsciiDataExpected(SDDS_dataset) && (layout->gzipFile || layout->lzmaFile)) {
+    bigBufferSize = INITIAL_BIG_BUFFER_SIZE;
+    if (!(bigBuffer = SDDS_Malloc(bigBufferSize)))
+      return 0;
+    retval = checkAsciiEnd(SDDS_dataset, &bigBuffer, &bigBufferSize);
+    free(bigBuffer);
+    return retval ? SDDS_dataset->page_number : 0;
+  }
 
   if (last_rows < 0)
     last_rows = 0;
@@ -1468,64 +1476,20 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
               end_of_data = 1;
               break;
             }
-            /* Only a missing row or blank line is recoverable. */
-#if defined(zLib)
-            if (layout->gzipFile)
-              gzseek(gzfp, 0L, SEEK_END);
-            else
-#endif
-            if (layout->lzmaFile)
-              lzma_seek(lzmafp, 0L, SEEK_END);
-            else
-              fseek(fp, 0L, SEEK_END);
-            freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-            if (SDDS_dataset->autoRecover) {
-              SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
-              SDDS_dataset->autoRecovered = 1;
-              SDDS_ClearErrors();
-              return SDDS_dataset->page_number;
-            }
-            SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
-            SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-            return 0;
+            if (!SDDS_dataset->autoRecover)
+              SDDS_SetError("Unable to read page (SDDS_ReadAsciiPage)");
+            goto incompleteRow;
           }
           lineCount++;
           bigBufferCopy = bigBuffer;
           bigBufferCopySize = strlen(bigBufferCopy);
         }
         scanned = scanData2(bigBufferCopy, &bigBufferCopy, &bigBufferCopySize, layout->column_definition[i].type, layout->column_definition[i].field_length, SDDS_dataset->data[i], j, 0);
-        if (scanned < 0) {
-          /* A malformed value is not an incomplete final row. Do not silently
-           * truncate the page when fixed-row-count recovery is enabled. */
+        if (scanned <= 0) {
+          /* Missing fields are handled above. Never recover a failed scan
+           * of a present token as if the page had ended cleanly. */
           freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           return 0;
-        }
-        if (!scanned) {
-          /* error, but may be recoverable */
-          SDDS_dataset->n_rows = j;
-#if defined(zLib)
-          if (SDDS_dataset->layout.gzipFile) {
-            gzseek(gzfp, 0L, SEEK_END);
-          } else {
-#endif
-            if (SDDS_dataset->layout.lzmaFile) {
-              lzma_seek(lzmafp, 0L, SEEK_END);
-            } else {
-              fseek(fp, 0L, SEEK_END);
-            }
-#if defined(zLib)
-          }
-#endif
-          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-          if (layout->column_definition[i].type != SDDS_ENUM && SDDS_dataset->autoRecover) {
-            SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
-            SDDS_dataset->autoRecovered = 1;
-            SDDS_ClearErrors();
-            return (SDDS_dataset->page_number);
-          }
-          SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-          SDDS_SetError("Unable to read page--scanning error (SDDS_ReadAsciiPage)");
-          return (0);
         }
         /* k counts every row read from the page, including rows that sparsing discards. */
         if (layout->column_definition[i].type == SDDS_ENUM &&
@@ -1584,30 +1548,11 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         char s[SDDS_MAXLINE];
         snprintf(s, sizeof(s), "Unable to read page--line layout error at line %" PRId64 " of page %" PRId32 " (SDDS_ReadAsciiPage)", j + 1, SDDS_dataset->page_number);
         SDDS_SetError(s);
-        /* data ends prematurely, which is an error that may be recoverable */
-#if defined(zLib)
-        if (SDDS_dataset->layout.gzipFile) {
-          gzseek(gzfp, 0L, SEEK_END);
-        } else {
-#endif
-          if (SDDS_dataset->layout.lzmaFile) {
-            lzma_seek(lzmafp, 0L, SEEK_END);
-          } else {
-            fseek(fp, 0L, SEEK_END);
-          }
-#if defined(zLib)
+        if (!SDDS_StringIsBlank(bigBufferCopy)) {
+          freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+          return 0;
         }
-#endif
-        freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
-        if (SDDS_dataset->autoRecover) {
-          SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
-          SDDS_dataset->autoRecovered = 1;
-          SDDS_ClearErrors();
-          return (SDDS_dataset->page_number);
-        }
-        SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
-        SDDS_dataset->n_rows = j;
-        return (0);
+        goto incompleteRow;
       }
       if (layout->data_mode.lines_per_row != 0) {
         bigBuffer[0] = 0;
@@ -1640,6 +1585,23 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     free(bigBuffer);
 
   return (SDDS_dataset->page_number);
+
+incompleteRow:
+  SDDS_dataset->n_rows = j;
+  /* If the line reader already reported clean EOF, do not read past it. */
+  if (SDDS_dataset->autoRecover && dataRead && !checkAsciiEnd(SDDS_dataset, &bigBuffer, &bigBufferSize)) {
+    freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+    return 0;
+  }
+  freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
+  if (!SDDS_dataset->autoRecover) {
+    SDDS_SetReadRecoveryMode(SDDS_dataset, 1);
+    return 0;
+  }
+  SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
+  SDDS_dataset->autoRecovered = 1;
+  SDDS_ClearErrors();
+  return SDDS_dataset->page_number;
 }
 
 /**
@@ -1782,7 +1744,7 @@ int32_t SDDS_ScanData2(char *string, char **pstring, int32_t *strlength, int32_t
   return scanData2(string, pstring, strlength, type, field_length, data, index, is_parameter) > 0;
 }
 
-/** @brief Preserve a distinct negative result for non-recoverable data errors inside the page reader. */
+/** @brief Scan one field, returning a positive result only for a complete, valid value. */
 static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32_t type, int32_t field_length, void *data, int64_t index, int32_t is_parameter) {
   int32_t result = 1;
   size_t length, width;
@@ -1821,11 +1783,11 @@ static int32_t scanData2(char *string, char **pstring, int32_t *strlength, int32
       SDDS_RemovePadding(buffer);
   } else {
     int32_t size = (int32_t)length + 1;
-    int32_t count = pstring ? SDDS_GetToken2(string, pstring, strlength, buffer, size) : SDDS_GetToken(string, buffer, size);
+    int32_t count = SDDS_ExtractToken(string, pstring, strlength, buffer, size, 1);
     if (count < 0) {
       free(buffer);
-      SDDS_SetError("Unable to scan data--tokenizing error (SDDS_ScanData)");
-      return 0;
+      SDDS_SetError("Unable to scan data--missing token or unterminated quote (SDDS_ScanData)");
+      return -1;
     }
   }
   if (is_parameter && !field_length && (SDDS_NUMERIC_TYPE(type) || type == SDDS_ENUM) &&

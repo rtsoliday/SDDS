@@ -59,6 +59,7 @@ void SDDS_InvalidateRpnColumnArray(COLUMN_DEFINITION *definition);
 void SDDS_ReleaseArrayDefinition(SDDS_ARRAY *array, ARRAY_DEFINITION *layoutDefinition);
 int32_t SDDS_ScanFixedValue(const char *text, int32_t type, void *data);
 int32_t SDDS_ReadAsciiLine(SDDS_DATASET *dataset, char **buffer, int32_t *capacity, int64_t *offset);
+int32_t SDDS_ExtractToken(char *s, char **st, int32_t *strlength, char *buffer, int32_t buflen, int32_t requireClosingQuote);
 size_t SDDS_InterpretEscapesLength(char *s);
 int32_t SDDS_VerifyStringFormat(const char *format);
 const char *SDDS_AdjustIntegerFormat(const char *format, int32_t type, char *buffer, size_t size);
@@ -131,7 +132,7 @@ extern int32_t SDDS_UpdateNonNativeBinaryPage(SDDS_DATASET *SDDS_dataset, uint32
 extern int32_t SDDS_fseek(FILE *fp, int64_t offset, int32_t dir);
 #  if defined(zLib)
 extern gzFile SDDS_GZipOpenStream(FILE *fp, const char *mode);
-extern int32_t SDDS_CheckBinaryGzip(SDDS_LAYOUT *layout);
+extern int32_t SDDS_CheckGzipInput(SDDS_LAYOUT *layout);
 extern int32_t SDDS_gzseek(gzFile gzfp, int64_t offset, int32_t dir);
 #  endif
 

@@ -2143,13 +2143,24 @@ static void cutOutComments(SDDS_DATASET *SDDS_dataset, char *s, char cc, int dat
  * @see SDDS_GetToken2
  */
 int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
-  char *ptr0, *ptr1, *temp;
+  return SDDS_ExtractToken(s, NULL, NULL, buffer, buflen, 0);
+}
+
+/**
+ * @brief Extract a token, either advancing a cursor or removing it in place.
+ *
+ * ASCII data requires balanced quotes. Preserve the historical behavior of
+ * the general-purpose tokenizers for their non-SDDS callers.
+ * @return Token length, or -1 for a missing, oversized or malformed token.
+ */
+int32_t SDDS_ExtractToken(char *s, char **st, int32_t *strlength, char *buffer, int32_t buflen, int32_t requireClosingQuote) {
+  char *ptr0, *ptr1;
 
   /* save the pointer to the head of the string */
   ptr0 = s;
 
   /* skip leading white-space */
-  while (isspace(*s))
+  while (isspace((unsigned char)*s))
     s++;
   if (*s == 0)
     return (-1);
@@ -2162,14 +2173,29 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
     /* replace trailing quotation mark with a space */
     if (*s == '"')
       *s = ' ';
+    else if (requireClosingQuote)
+      return -1;
   } else {
     /* skip to first white-space following token */
     do {
       s++;
-      /* imbedded quotation marks are handled here */
-      if (*s == '"' && *(s - 1) != '\\')
+      if (*s == '"') {
+        /* In a data field, pairs of backslashes decode to literal
+         * backslashes. Only an odd run escapes an embedded quote. */
+        if (requireClosingQuote) {
+          char *start = s;
+          while (start > ptr1 && start[-1] == '\\')
+            start--;
+          if ((s - start) % 2)
+            continue;
+        } else if (s[-1] == '\\') {
+          continue;
+        }
         s = endOfQuotedToken(s);
-    } while (*s && !isspace(*s));
+        if (!*s && requireClosingQuote)
+          return -1;
+      }
+    } while (*s && !isspace((unsigned char)*s));
   }
 
   if ((int32_t)(s - ptr1) >= buflen)
@@ -2177,11 +2203,12 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
   strncpy(buffer, ptr1, s - ptr1);
   buffer[s - ptr1] = 0;
 
-  /* update the original string to delete the token */
-  temp = malloc(sizeof(char) * (strlen(s) + 1));
-  strcpy(temp, s);
-  strcpy(ptr0, temp);
-  free(temp);
+  if (st) {
+    *st += s - ptr0;
+    *strlength -= (int32_t)(s - ptr0);
+  } else {
+    memmove(ptr0, s, strlen(s) + 1);
+  }
 
   /* return the string length */
   return ((int32_t)(s - ptr1));
@@ -2205,46 +2232,7 @@ int32_t SDDS_GetToken(char *s, char *buffer, int32_t buflen) {
  * @see SDDS_GetToken
  */
 int32_t SDDS_GetToken2(char *s, char **st, int32_t *strlength, char *buffer, int32_t buflen) {
-  char *ptr0, *ptr1;
-
-  /* save the pointer to the head of the string */
-  ptr0 = s;
-
-  /* skip leading white-space */
-  while (isspace(*s))
-    s++;
-  if (*s == 0)
-    return (-1);
-  ptr1 = s;
-
-  if (*s == '"') {
-    /* if quoted string, skip to next quotation mark */
-    ptr1 = s + 1; /* beginning of actual token */
-    s = endOfQuotedToken(s);
-    /* replace trailing quotation mark with a space */
-    if (*s == '"')
-      *s = ' ';
-  } else {
-    /* skip to first white-space following token */
-    do {
-      s++;
-      /* imbedded quotation marks are handled here */
-      if (*s == '"' && *(s - 1) != '\\')
-        s = endOfQuotedToken(s);
-    } while (*s && !isspace(*s));
-  }
-
-  if ((int32_t)(s - ptr1) >= buflen)
-    return (-1);
-  strncpy(buffer, ptr1, s - ptr1);
-  buffer[s - ptr1] = 0;
-
-  /* update the original string to delete the token */
-  *st += s - ptr0;
-  *strlength -= s - ptr0;
-
-  /* return the string length including whitespace */
-  return ((int32_t)(s - ptr1));
+  return SDDS_ExtractToken(s, st, strlength, buffer, buflen, 0);
 }
 
 /**

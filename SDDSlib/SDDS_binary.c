@@ -291,11 +291,11 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
 /** @brief Verify complete gzip members on zlib 1.3.2.
  *
  * That release can report Z_OK at an incomplete member and Z_BUF_ERROR
- * after a complete one. Check regular binary files once at open, while
+ * after a complete one. Check regular ASCII and binary files at open, while
  * the caller's filename encoding is active. Preserve transparent input
  * and nonseekable streams without reopening them.
  */
-int32_t SDDS_CheckBinaryGzip(SDDS_LAYOUT *layout) {
+int32_t SDDS_CheckGzipInput(SDDS_LAYOUT *layout) {
   FILE *fp;
   unsigned char input[16384], output[32768];
   z_stream stream = {0};
@@ -313,12 +313,12 @@ int32_t SDDS_CheckBinaryGzip(SDDS_LAYOUT *layout) {
   }
 #  endif
   if (!(fp = SDDS_OpenFile(layout->filename, "rb"))) {
-    SDDS_SetError("Unable to reopen binary gzip file for validation");
+    SDDS_SetError("Unable to reopen gzip file for validation");
     return 0;
   }
   if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK) {
     fclose(fp);
-    SDDS_SetError("Unable to initialize binary gzip validation");
+    SDDS_SetError("Unable to initialize gzip validation");
     return 0;
   }
   while ((count = fread(input, 1, sizeof(input), fp))) {
@@ -342,7 +342,9 @@ done:
   inflateEnd(&stream);
   fclose(fp);
   if (!valid)
-    SDDS_SetError("Unable to read binary gzip stream--truncated or corrupt data");
+    SDDS_SetError(layout->data_mode.mode == SDDS_BINARY ?
+                    "Unable to read binary gzip stream--truncated or corrupt data" :
+                    "Unable to read ASCII gzip stream--truncated or corrupt data");
   return valid;
 }
 
