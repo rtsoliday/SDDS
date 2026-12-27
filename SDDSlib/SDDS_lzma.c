@@ -167,8 +167,10 @@ static int decodeInput(struct lzmafile *file) {
   lzma_ret ret;
   if (!str->avail_in && !feof(file->fp)) {
     str->avail_in = fread(file->rdbuf, 1, BUF_SIZE, file->fp);
-    if (ferror(file->fp))
+    if (ferror(file->fp)) {
+      SDDS_SetError("Unable to read LZMA input stream");
       return 0;
+    }
     str->next_in = file->rdbuf;
   }
   /* Only FINISH at physical EOF lets liblzma verify the final trailer and
@@ -177,7 +179,9 @@ static int decodeInput(struct lzmafile *file) {
   if (ret == LZMA_STREAM_END)
     file->streamEnd = 1;
   else if (ret != LZMA_OK) {
-    fprintf(stderr, "LZMA decoding failed: %d\n", ret);
+    char message[96];
+    snprintf(message, sizeof(message), "LZMA decoding failed (liblzma status %d)", (int)ret);
+    SDDS_SetError(message);
     return 0;
   }
   return 1;

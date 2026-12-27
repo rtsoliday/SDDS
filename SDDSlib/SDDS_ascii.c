@@ -1386,13 +1386,21 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
       }
       if (last_rows) {
         sparse_interval = 1;
-        sparse_offset = n_rows - last_rows;
+        /* The declared count is only an upper bound during recovery. */
+        sparse_offset = SDDS_dataset->autoRecover ? 0 : n_rows - last_rows;
         if (sparse_offset < 0)
           sparse_offset = 0;
       }
-      rows_to_store = (n_rows - sparse_offset) / sparse_interval + 2;
+      rows_to_store = (n_rows - sparse_offset) / sparse_interval;
+      if (last_rows && rows_to_store / 2 >= last_rows)
+        rows_to_store = 2 * last_rows;
+      if (rows_to_store > INT64_MAX - 2) {
+        free(bigBuffer);
+        SDDS_SetError("Unable to read page--row count too large (SDDS_ReadAsciiPage)");
+        return 0;
+      }
+      rows_to_store += 2;
     } else {
-      // fix last_rows when no row count is available
       no_row_counts = 1;
       n_rows = TABLE_LENGTH_INCREMENT;
       rows_to_store = n_rows;
@@ -1418,6 +1426,9 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
     bigBuffer[0] = 0;
     bigBufferCopy = bigBuffer;
     do {
+      /* Only compact complete rows. The next line may be partial or EOF. */
+      if (last_rows && j / 2 >= last_rows)
+        j = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
       if (j >= SDDS_dataset->n_rows_allocated) {
         /* lengthen the page */
         if (!SDDS_LengthenTable(SDDS_dataset, TABLE_LENGTH_INCREMENT)) {
@@ -1469,6 +1480,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
               fseek(fp, 0L, SEEK_END);
             freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
             if (SDDS_dataset->autoRecover) {
+              SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
               SDDS_dataset->autoRecovered = 1;
               SDDS_ClearErrors();
               return SDDS_dataset->page_number;
@@ -1506,6 +1518,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 #endif
           freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
           if (layout->column_definition[i].type != SDDS_ENUM && SDDS_dataset->autoRecover) {
+            SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
             SDDS_dataset->autoRecovered = 1;
             SDDS_ClearErrors();
             return (SDDS_dataset->page_number);
@@ -1587,6 +1600,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
 #endif
         freeAsciiPageBuffers(&bigBuffer, &statData, layout->n_columns);
         if (SDDS_dataset->autoRecover) {
+          SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
           SDDS_dataset->autoRecovered = 1;
           SDDS_ClearErrors();
           return (SDDS_dataset->page_number);
@@ -1620,7 +1634,7 @@ int32_t SDDS_ReadAsciiPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse_in
         free(bigBuffer);
       return SDDS_dataset->page_number = -1;
     }
-    SDDS_dataset->n_rows = j;
+    SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, j, last_rows);
   }
   if (bigBuffer)
     free(bigBuffer);

@@ -117,6 +117,8 @@ int32_t SDDS_LZMAWriteNonNativeBinaryString(char *string, struct lzmafile *lzmaf
 
 #  define TABLE_LENGTH_INCREMENT 100
 
+extern int64_t SDDS_KeepLastRows(SDDS_DATASET *dataset, int64_t rows, int64_t last_rows);
+
 /* binary input/output routines */
 extern int32_t SDDS_WriteBinaryArrays(SDDS_DATASET *SDDS_dataset);
 extern int32_t SDDS_WriteBinaryColumns(SDDS_DATASET *SDDS_dataset);

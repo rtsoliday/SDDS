@@ -1313,6 +1313,31 @@ int32_t SDDS_ReadPageSparse(SDDS_DATASET *SDDS_dataset, uint32_t mode, int64_t s
   return (retval);
 }
 
+/** @brief Keep the requested suffix of the complete rows in a page being read.
+ *
+ * When the final row count is unknown, compact in batches while reading and
+ * once more at page end. Move string ownership, leaving unused slots empty.
+ * All row flags are still set, and binary data may still be in wire order.
+ */
+int64_t SDDS_KeepLastRows(SDDS_DATASET *dataset, int64_t rows, int64_t last_rows) {
+  int32_t i;
+  int64_t discard;
+  if (last_rows <= 0 || rows <= last_rows)
+    return rows;
+  discard = rows - last_rows;
+  for (i = 0; i < dataset->layout.n_columns; i++) {
+    int32_t type = dataset->layout.column_definition[i].type;
+    size_t size = SDDS_type_size[type - 1];
+    char *column = dataset->data[i];
+    if (type == SDDS_STRING)
+      SDDS_FreeStringArray((char **)column, discard);
+    memmove(column, column + discard * size, last_rows * size);
+    if (type == SDDS_STRING)
+      memset(column + last_rows * size, 0, discard * size);
+  }
+  return last_rows;
+}
+
 /**
  * Reads the last specified number of rows from the SDDS dataset.
  *

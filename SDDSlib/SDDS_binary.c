@@ -272,7 +272,12 @@ int32_t SDDS_LZMABufferedRead(void *target, int64_t targetSize, struct lzmafile 
         return lzma_read(lzmafp, (char *)target + offset, (size_t)bytesNeeded) == bytesNeeded;
     }
 
-    if ((fBuffer->bytesLeft = lzma_read(lzmafp, fBuffer->data, (size_t)fBuffer->bufferSize)) < bytesNeeded)
+    fBuffer->bytesLeft = lzma_read(lzmafp, fBuffer->data, (size_t)fBuffer->bufferSize);
+    if (fBuffer->bytesLeft < 0) {
+      fBuffer->bytesLeft = 0;
+      return 0;
+    }
+    if (fBuffer->bytesLeft < bytesNeeded)
       return 0;
     if (target)
       memcpy((char *)target + offset, (char *)fBuffer->data, bytesNeeded);
@@ -2381,11 +2386,12 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
   }
   if (last_rows < 0)
     last_rows = 0;
-  /* Fix this limitation later */
 
   if (last_rows) {
     sparse_interval = 1;
-    sparse_offset = n_rows - last_rows;
+    /* A recoverable row-major page may end before its placeholder count.
+     * Keep complete rows until the real end is known. */
+    sparse_offset = SDDS_dataset->autoRecover && !SDDS_dataset->layout.data_mode.column_major ? 0 : n_rows - last_rows;
   }
   if (sparse_interval <= 0)
     sparse_interval = 1;
@@ -2394,6 +2400,8 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
   if (sparse_offset > n_rows) sparse_offset = n_rows;
 
   rows_to_store = (n_rows - sparse_offset) / sparse_interval;
+  if (last_rows && rows_to_store / 2 >= last_rows)
+    rows_to_store = 2 * last_rows;
   if (rows_to_store > INT64_MAX - 2) {
     SDDS_SetError("Unable to read page--row count too large (SDDS_ReadBinaryPageDetailed)");
     return 0;
@@ -2521,9 +2529,12 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
     }
   }
   if ((sparse_interval <= 1) && (sparse_offset == 0)) {
-    for (j = 0; j < n_rows; j++) {
-      if (!readBinaryRow(SDDS_dataset, j, 0, j, &invalidData, swap)) {
-        SDDS_dataset->n_rows = j;
+    for (j = k = 0; j < n_rows; j++, k++) {
+      /* Keep the next slot separate until the entire row has been read. */
+      if (last_rows && k / 2 >= last_rows)
+        k = SDDS_KeepLastRows(SDDS_dataset, k, last_rows);
+      if (!readBinaryRow(SDDS_dataset, k, 0, j, &invalidData, swap)) {
+        SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, k, last_rows);
         if (swap)
           SDDS_SwapEndsColumnData(SDDS_dataset);
         if (SDDS_dataset->autoRecover && !invalidData) {
@@ -2539,7 +2550,7 @@ static int32_t readBinaryPageDetailed(SDDS_DATASET *SDDS_dataset, int64_t sparse
         return (0);
       }
     }
-    SDDS_dataset->n_rows = j;
+    SDDS_dataset->n_rows = SDDS_KeepLastRows(SDDS_dataset, k, last_rows);
     if (swap)
       SDDS_SwapEndsColumnData(SDDS_dataset);
     return (SDDS_dataset->page_number);
@@ -2896,6 +2907,10 @@ static int32_t readBinaryRow(SDDS_DATASET *dataset, int64_t row, int32_t skip, i
   return 1;
 
 failed:
+  /* A short lzma_read is recoverable only if the decoder verified the
+   * end of the stream. A missing trailer or bad checksum is not EOF. */
+  if (input.lzmafp && !lzma_eof(input.lzmafp) && invalidData)
+    *invalidData = 1;
 #if defined(zLib)
   if (input.gzfp && gzipReadFailed(input.gzfp) && invalidData)
     *invalidData = 1;

@@ -16,6 +16,7 @@
  * | open-fail-fds file count | Open an unreadable file count times and report the lowest free descriptor before and after. |
  * | write-enum-binary file order | Write a binary enum page whose third code is unmapped (order: native, big or little). |
  * | read-enum file mode | Read the first page with auto-recovery on (mode: page, sparse or statistics). |
+ * | last-rows file count | Read the last count values of the long column x on each page. |
  * | sparse-statistics-memory file count recover | Report heap growth of failed sparse-statistics reads. |
  * | write-array-pages file mode | Write two pages holding the long array aL (mode: ascii, binary or big). |
  * | setarray-reread file | Read a page, set an array on the input, then read the next page. |
@@ -160,6 +161,28 @@ static int readEnum(const char *file, const char *mode) {
   return 0;
 }
 
+/** @brief Print the selected rows of a long column for each input page. */
+static int lastRows(const char *file, int count) {
+  SDDS_DATASET in = {0};
+  int32_t page;
+  if (!SDDS_InitializeInput(&in, (char *)file)) {
+    printErrorLine();
+    return 1;
+  }
+  while ((page = SDDS_ReadPageLastRows(&in, count)) > 0) {
+    int64_t row;
+    printf("page%d=", (int)page);
+    for (row = 0; row < in.n_rows; row++)
+      printf("%s%d", row ? "," : "", (int)((int32_t *)in.data[0])[row]);
+    putchar('\n');
+  }
+  if (!SDDS_Terminate(&in) || page != -1) {
+    printErrorLine();
+    return 1;
+  }
+  return 0;
+}
+
 /** @brief F-031: failed sparse-statistics reads must release their buffers. */
 static int sparseStatisticsMemory(const char *file, int count, int recover) {
   int i;
@@ -286,6 +309,8 @@ int main(int argc, char **argv) {
     return writeEnumBinary(argv[2], argv[3]);
   if (argc == 4 && strcmp(argv[1], "read-enum") == 0)
     return readEnum(argv[2], argv[3]);
+  if (argc == 4 && strcmp(argv[1], "last-rows") == 0)
+    return lastRows(argv[2], atoi(argv[3]));
   if (argc == 5 && strcmp(argv[1], "sparse-statistics-memory") == 0)
     return sparseStatisticsMemory(argv[2], atoi(argv[3]), atoi(argv[4]));
   if (argc == 4 && strcmp(argv[1], "write-array-pages") == 0)

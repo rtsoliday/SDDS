@@ -90,6 +90,22 @@ def test_unsupported_version_closes_layout_stream(tmp_path, helper, suffix):
   assert result["after"] == result["before"]
 
 
+@pytest.mark.parametrize("suffix", [".sdds", ".gz", ".xz"])
+@pytest.mark.parametrize("mode,endian,order", [("ascii", "little", None),
+                                               ("binary", "little", "<"), ("binary", "big", ">")])
+def test_last_rows_after_fixed_count_recovery(tmp_path, helper, suffix, mode, endian, order):
+  """Select the tail of each page, including a last page with a placeholder count."""
+  source = tmp_path / f"tail{suffix}"
+  header = ("SDDS5\n&column name=x,type=long &end\n"
+            f"&data mode={mode},endian={endian},fixed_row_count=1 &end\n").encode()
+  rows = [3, 11, 22, 33, 4, 44, 55, 66]
+  data = struct.pack(order + "8i", *rows) if order else b"".join(f"{n}\n".encode() for n in rows)
+  write_compressed(source, header + data)
+  for count, first, last in ((1, "33", "66"), (2, "22,33", "55,66"), (5, "11,22,33", "44,55,66")):
+    result = values(run_helper(helper, "last-rows", source, count))
+    assert result == {"page1": first, "page2": last}
+
+
 @pytest.fixture(params=["native", "big", "little"])
 def invalid_enum_file(request, tmp_path, helper):
   source = tmp_path / f"enum-{request.param}.sdds"

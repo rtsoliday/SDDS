@@ -150,6 +150,29 @@ def test_gzip_fixed_row_recovery_and_partial_counts(tmp_path):
     corrupted(source)
 
 
+@pytest.mark.parametrize("endian,order", ORDERS)
+def test_xz_fixed_row_recovery_requires_clean_stream(tmp_path, endian, order):
+  """A decoder error after a full input buffer must not look like a short page."""
+  source = tmp_path / "fixed.sdds.xz"
+  header = ("SDDS5\n&column name=x,type=long &end\n"
+            f"&data mode=binary,endian={endian},fixed_row_count=1 &end\n").encode()
+  # The count and the first 65535 rows exactly fill the 256 KiB SDDS buffer.
+  prefix = header + struct.pack(order + "i", 65536) + struct.pack(order + "i", 3) * 65535
+  complete = lzma.compress(prefix + struct.pack(order + "i", 99))
+  for data in (lzma.compress(prefix), complete):
+    source.write_bytes(data)
+    run("sddscheck", source, "-failOnError")
+  run("sddscombine", source, tmp_path / "sparse.sdds", "-sparse=2")
+
+  bad_footer = bytearray(complete)
+  bad_footer[-12] ^= 1  # XZ footer CRC32
+  for label, data in (("truncated", complete[:-1]), ("crc", bad_footer)):
+    source.write_bytes(data)
+    corrupted(source)
+    result = run("sddscombine", source, tmp_path / f"{label}.sdds", "-sparse=2", check=False)
+    assert result.returncode != 0, result
+
+
 def test_transparent_gzip_and_member_errors(tmp_path):
   source = tmp_path / "members.sdds.gz"
   header = b"SDDS1\n&column name=x,type=long &end\n&data mode=binary,endian=little &end\n"
